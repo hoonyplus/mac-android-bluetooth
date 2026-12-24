@@ -12,3 +12,8 @@ app/build/
 __pycache__/
 *.pyc
 *.apk
+
+# S7 LineageOS Windows helper - local binaries and personal backups (never commit)
+s7-lineageos/files/
+s7-lineageos/tools/
+s7-lineageos/backup/

@@ -121,3 +121,10 @@ requirements.txt                  맥북 쪽 파이썬 의존성
   `시스템 설정 → 개인정보 보호 및 보안 → Bluetooth` 에서 터미널을 켜고 다시 실행하세요.
 - **실기기 테스트 범위**: 이 저장소는 APK 빌드·릴리스 첨부까지 자동으로 검증되었고,
   실제 폰과 맥북에서의 BLE 송수신은 실기기에서 직접 확인해야 합니다.
+
+## 갤럭시 S7 (SM-G930S) LineageOS 설치 도우미 (Windows)
+
+`s7-lineageos/` 폴더에 Windows용 설치 도우미(`run.bat` + `setup-s7-lineage.ps1` + `README.md`)가 있습니다.
+갤럭시 S7(`SM-G930S` / `herolte`)을 LineageOS 17.1 (Android 10) 또는 18.1 (Android 11)로 올려
+`BluetoothHidDevice`(Android 9+)를 쓰기 위한 사전 백업 · 파일 점검 · adb 전송 · 설치 검증 자동화입니다.
+→ [s7-lineageos/README.md](s7-lineageos/README.md)
