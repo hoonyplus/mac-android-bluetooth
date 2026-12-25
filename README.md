@@ -1,17 +1,38 @@
-# mac-android-bluetooth (MacBLE) v0.2.6
+# mac-android-bluetooth (MacBLE) v0.2.7
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **블루투스 HID 키보드**로 만들어
 맥북·아이폰에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
 - 💻 **맥북 쪽 단축키 스크립트** — ⌃⌥E 클로드 로그→슬랙 전송, ⌃⌥Z `claude --continue` 재개: [mac/README.md](mac/README.md)
 - **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
+- **v0.2.7 — 한/영 입력 소스 자동 전환(Ctrl+Space)**: 한글/영문이 섞인 메시지를 글자 종류별 구간으로 나눠 구간이 바뀔 때마다 macOS 입력 소스를 자동 전환합니다. 아래 "v0.2.7 변경 사항" 참고.
 - **v0.2.6 — Slack 에코 방지 · 우리 봇 메시지 입력 · 한글 두벌식 · 단축키 명령(`!log` / `!cont`)**: 아래 "v0.2.6 변경 사항" 참고.
 - **v0.2.5 부터 HID 모드를 화면에서 고릅니다(기본값 `BLE HID`)**:
   - `BLE HID` = **HID over GATT (HoG)** — `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` 로 HID Service(`0x1812`)를 광고해 Classic Bluetooth 를 완전히 우회합니다. macOS·iOS 호환을 노립니다.
   - `Classic HID` = 기존 `BluetoothHidDevice`(Classic BT) 방식.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
 
-## v0.2.6 변경 사항 — Slack 에코 방지 · 우리 봇 메시지 입력 · 한글 두벌식 · 단축키 명령
+## v0.2.7 변경 사항 — 한/영 입력 소스 자동 전환 (Ctrl+Space)
+
+배경: v0.2.6 에서 한글 두벌식 입력이 실기기에서 확인됐지만, macOS 입력 소스는 한 번에 하나만 활성됩니다. 입력 소스가 `한국어 두벌식`이면 영문이 한글 자모로 찍히고, `ABC`면 한글이 빠집니다. 이제 한글/영문이 섞인 메시지는 **글자 종류가 바뀔 때마다 입력 소스를 자동으로 전환**합니다.
+
+- **구간 나누기 (`InputSourcePlan.kt` 신규, 순수 로직)** — 전송할 텍스트를 연속 구간(run)으로 나눕니다.
+  - **한글 구간**: 한글 음절(U+AC00~U+D7A3)·호환 자모(U+3131~U+3163, ㄱ~ㅣ).
+  - **ASCII 구간**: 공백을 뺀 출력 가능한 ASCII — 영문·숫자·기호.
+  - **공백·줄바꿈·탭·이모지(중립)**: **앞 구간에 붙입니다**(예: `한글 abc` → `[한글 ]` + `[abc]`). 공백·Enter·Tab 은 어느 입력 소스에서나 같은 키라 전환을 유발할 이유가 없습니다. 텍스트 맨 앞 공백은 뒤의 첫 구간에 붙이고, 중립 문자만 있는 텍스트는 전환도 상태 변경도 하지 않습니다. **숫자·기호는 ASCII(영문)** 구간으로 둡니다(`HidKeyMap` 이 US 배열 키 위치로 보내므로).
+- **자동 전환**: 구간 종류가 바뀔 때마다 macOS 기본 단축키 **Ctrl+Space**(시스템 설정 > 키보드 > 키보드 단축키 > 입력 소스 > "이전 입력 소스 선택")를 HID(`CTRL+SPACE` = `HidKeyMap.parseShortcut("CTRL+SPACE")`)로 보내고 **200ms**(`SWITCH_DELAY_MS`, IME 가 전환을 인식할 시간) 뒤 다음 구간을 입력합니다. BLE/Classic 두 모드의 `sendText` 에 똑같이 적용됩니다. `!log`/`!cont` 단축키 명령(`SlackCommands`)과 에코 가드(`SlackEchoGuard`) 동작은 그대로입니다(자동 전환은 텍스트 입력에만 적용).
+- **공용 설정 `auto_input_switch` (기본 켜짐)** — AppPrefs(SharedPreferences `macble_prefs`)에 저장하고, 앱 화면 **"한/영 입력 소스 자동 전환 (Ctrl+Space)"** 스위치로 켜고 끕니다. 꺼져 있으면 전환 키를 하나도 보내지 않고, 입력 소스 상태도 바꾸지 않습니다.
+- **입력 소스 상태 추적 (`last_input_source`)** — 앱이 macOS 입력 소스를 직접 읽을 수 없어 **"마지막으로 타이핑한 구간 종류 = 현재 맥북 입력 소스"** 로 가정해 저장합니다(앱 재시작에도 유지). 다음 메시지의 첫 구간이 기억된 종류와 다르면 먼저 Ctrl+Space 를 보냅니다. 모든 구간을 끝까지 성공적으로 입력했을 때만 상태를 확정하고, 전송 중간에 실패(기기 연결 해제 등)하면 상태를 바꾸지 않습니다. 추정값이 없는 첫 메시지는 **첫 구간 앞에서 전환 키를 보내지 않습니다**(어느 소스인지 모르는 채 보내면 반대로 바뀔 수 있음). 첫 구간을 입력한 뒤부터 종류를 기억합니다.
+- **사용 방법 / 한계**:
+  - 앱에서 토글을 켜 두면(기본 켜짐) Slack 메시지든 수동 전송이든 섞인 문장을 그대로 보내면 됩니다. 화면에 `기억된 입력 소스: 한글 / 영문(ABC) / 알 수 없음` 이 표시됩니다.
+  - 맥북 **시스템 설정 > 키보드 > 키보드 단축키 > 입력 소스** 의 **"이전 입력 소스 선택"** 이 기본값 **⌃Space(Ctrl+Space)** 여야 합니다.
+  - **한계**: 맥북 입력 소스를 **사용자가 손으로 바꾸면** 앱의 기억(추정값)과 실제가 어긋납니다. 그럴 때는 현재 소스와 같은 종류의 메시지를 한 번 보내 상태를 맞추거나, 토글을 꺼서 수동으로 맞춰 쓰세요. 입력 소스가 `한국어 두벌식`·`영문(ABC)` 두 개이고 단축키가 기본값일 때를 전제합니다(세 개 이상이면 Ctrl+Space 는 "이전 소스"로 돌아가 기대와 다를 수 있음).
+- **단위 테스트**: `InputSourcePlanTest` 15건(한글만·영문만·섞인 문장 `한글 abc 한글`·공백 앞 구간 붙이기·숫자/기호 ASCII·상태 추적 시 전환 키 횟수·첫 메시지 추정 불가 처리·`auto_input_switch=off` 전환 0개·중립 문자만·Ctrl+Space 키 확인) — 기존 47건 포함 **총 62건 통과**.
+- **버전**: versionName `0.2.7` / versionCode `9`, 헤더 `MacBLE v0.2.7`.
+
+**S7 설치·테스트 순서 (v0.2.7)**: 기존 앱 **덮어쓰기 설치**(같은 고정 서명 — 토큰·설정 유지) → 헤더 `MacBLE v0.2.7` 확인 → `BLE HID 시작` → 맥북 **시스템 설정 > 키보드 > 키보드 단축키 > 입력 소스** 에서 "이전 입력 소스 선택"이 **⌃Space** 인지 확인 → 맥북 입력 소스를 아무 쪽이나 두고 앱 수동 전송 또는 Slack `#claude-remote` 에 `한글 abc 한글` 을 보내 로그에 `입력 소스 자동 전환 2회(Ctrl+Space) — 현재 추정: 한글` 이 찍히고 맥북에 `한글 abc 한글` 이 그대로 입력되는지 확인 → 다음 메시지로 `hello` 를 보내 첫 구간 앞 전환 1회로 영문이 입력되는지 확인합니다.
+
+## v0.2.6 변경 사항 (이전 버전) — Slack 에코 방지 · 우리 봇 메시지 입력 · 한글 두벌식 · 단축키 명령
 
 배경: v0.2.5(BLE HID)로 S7→맥북 텍스트 입력과 Slack Socket Mode 수신은 성공했으나, 맥북에서 Slack 창이 앞에 떠 있으면 앱이 HID 로 입력한 글이 그대로 Slack 으로 다시 전송되어 같은 메시지가 이벤트로 되돌아오고, 앱이 또 입력하는 **에코 무한 반복**이 생겼습니다.
 
@@ -150,10 +171,10 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.2.6 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.6/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.6/macble-v0.2.6-debug.apk>)
-  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.6 파일이 내려옵니다.
-  - 이전 릴리스 v0.2.5: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.2.5>
+- **v0.2.7 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.7/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.7/macble-v0.2.7-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.7 파일이 내려옵니다.
+  - 이전 릴리스 v0.2.6: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.2.6>
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -183,7 +204,7 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
    ```
 
    저장 파일: `/data/data/com.hoonyplus.macble/shared_prefs/macble_prefs.xml`
-   (키: `slack_app_token`, `slack_bot_token`, `slack_channel_id`, `slack_auto_enter`, `keep_screen_on`, `bluetooth_name`)
+   (키: `slack_app_token`, `slack_bot_token`, `slack_channel_id`, `slack_auto_enter`, `keep_screen_on`, `bluetooth_name`, `hid_mode`, `auto_input_switch`, `last_input_source`)
 
 ## 사용 순서
 
@@ -218,9 +239,9 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
    - **Enter** / **Backspace** / **Esc**
    - 단축키 테스트: **Cmd+K**, **Cmd+Space**, **Ctrl+C**
 
-> **한글·입력 소스 주의**: USB HID 키보드는 하드웨어 키 위치만 보냅니다. MacBLE 은 이 위치를 US 배열(영문 ABC)과 한글 두벌식으로 매핑합니다.
-> - **한글은 맥북 입력 소스가 `한국어 두벌식`일 때 지원**됩니다(v0.2.6 — 겹모음·겹받침·Shift 조합 포함). `영문(ABC)` 상태에서는 한글 키 위치가 영문 자모로 입력됩니다.
-> - **영문·숫자·기호·명령어는 맥북 입력 소스가 `영문(ABC)`일 때** 그대로 입력됩니다. macOS 는 한 입력 소스만 활성되므로 한글과 영문이 섞인 글은 한쪽이 어긋날 수 있습니다.
+> **한글·입력 소스 주의**: USB HID 키보드는 하드웨어 키 위치만 보냅니다. MacBLE 은 이 위치를 US 배열(영문 ABC)과 한글 두벌식으로 매핑하고, v0.2.7 부터 글자 종류가 바뀔 때마다 Ctrl+Space 로 입력 소스를 자동 전환합니다(기본 켜짐, 화면 토글).
+> - **자동 전환 켜짐(기본)**: 한글/영문(숫자·기호 포함)이 섞인 문장도 구간마다 입력 소스를 바꿔 입력합니다. 맥북 입력 소스가 `한국어 두벌식`·`영문(ABC)` 둘이고 단축키 "이전 입력 소스 선택"이 **⌃Space** 여야 합니다.
+> - **자동 전환 꺼짐**: 예전처럼 지금 입력 소스 그대로 입력합니다 — 한글은 입력 소스가 `한국어 두벌식`일 때, 영문·숫자·기호는 `영문(ABC)`일 때 그대로 입력됩니다.
 > - 이모지처럼 US 배열에도 두벌식에도 없는 문자는 건너뛰고 로그에 개수를 표시합니다.
 
 ### 2) 블루투스 이름 — 맥북 목록에 키보드처럼 보이게
@@ -236,6 +257,13 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
 
 - HID 나 Slack 이 켜져 있는 동안 앱 화면이 꺼지지 않도록 `FLAG_KEEP_SCREEN_ON` 을 적용합니다(토글, 기본 ON).
 - 꺼 두어도 포그라운드 서비스의 수신·HID 등록은 그대로 동작합니다.
+
+### 3-1) 한/영 입력 소스 자동 전환 (v0.2.7, 기본 ON)
+
+- 앱 화면 **"한/영 입력 소스 자동 전환 (Ctrl+Space)"** 스위치로 켜고 끕니다(`auto_input_switch`).
+- 켜져 있으면 메시지를 한글/ASCII 구간으로 나눠 구간 종류가 바뀔 때마다 Ctrl+Space 를 보내고 200ms 뒤 다음 구간을 입력합니다.
+- 마지막으로 입력한 구간 종류를 맥북 입력 소스로 기억합니다(`last_input_source` — 앱 재시작에도 유지). 다음 메시지의 첫 구간이 기억과 다르면 먼저 Ctrl+Space 를 보냅니다. 추정값이 없는 첫 메시지는 첫 구간 앞에서 전환하지 않습니다.
+- **한계**: 맥북 입력 소스를 손으로 바꾸면 기억된 상태와 어긋납니다. 화면의 `기억된 입력 소스` 를 확인하고 현재 소스와 같은 종류의 메시지를 한 번 보내 맞추세요. 맥북 **시스템 설정 > 키보드 > 키보드 단축키 > 입력 소스 > "이전 입력 소스 선택"** 이 **Ctrl+Space** 기본값이어야 합니다.
 
 ### 4) Slack Socket Mode 수신 (선택)
 
@@ -287,6 +315,7 @@ Slack 앱 설정이 필요합니다.
 - 키 전송: key down 보고서 → 24ms → key up(모두 0) 보고서 → 12ms + 키 간 8ms 간격 (맥북 키 유실 방지)
 - 매핑: US 배열 ASCII(영문 대/소문자, 숫자, 기호, 공백, Tab, Enter, Backspace, Esc) + 한글 두벌식(v0.2.6 — 한글 음절 분해·겹모음/겹받침/Shift 조합),
   단축키 파서(`CMD+K`, `CMD+SPACE`, `CTRL+C`, `CMD+SHIFT+Z`, `OPT+LEFT`, `F1`~`F12` 등)
+- **한/영 입력 소스 자동 전환 (v0.2.7, `InputSourcePlan.kt`)**: `InputSourceSegmenter.segment` 가 텍스트를 한글/ASCII/중립 구간으로 나누고(공백·줄바꿈은 앞 구간, 숫자·기호는 ASCII), `plan(text, currentSource, autoSwitch)` 이 구간별 `switchBefore`·전환 횟수·결과 상태를 계산합니다. BLE·Classic `sendText` 가 구간마다 `Ctrl+Space`(`SWITCH_STROKE`, 200ms 지연) 후 해당 구간의 키를 보내고, **전체 성공 시에만** 마지막 구간 종류를 `AppPrefs.lastInputSource` 에 저장합니다. 설정 `auto_input_switch`(기본 ON)가 꺼지면 전환 0회·상태 유지.
 - 모든 키 입력은 하나의 Mutex 로 직렬화해 수동 입력과 Slack 입력이 섞이지 않습니다.
 
 ### BLE HID over GATT (`BleHidKeyboardManager.kt`, v0.2.5)
@@ -340,8 +369,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.2.6
-git push origin v0.2.6
+git tag v0.2.7
+git push origin v0.2.7
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -354,7 +383,7 @@ git push origin v0.2.6
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.2.6` / versionCode `8`
+- versionName `0.2.7` / versionCode `9`
 
 ## 폴더 구조
 
@@ -370,7 +399,8 @@ app/src/main/java/com/hoonyplus/macble/
   SlackCommands.kt         (v0.2.6) Slack 단축키 명령 `!log`(⌃⌥E)·`!cont`(⌃⌥Z) 파싱
   SlackSocketManager.kt    apps.connections.open + WebSocket + 이벤트 처리 (+ auth.test 로 우리 봇 ID 확인)
   MacBleService.kt         Foreground Service (connectedDevice)
-  AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름, HID 모드 `hid_mode` — 기본 ble)
+  AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름, HID 모드 `hid_mode` — 기본 ble, `auto_input_switch` — 기본 true, `last_input_source`)
+  InputSourcePlan.kt       (v0.2.7) 한/영 입력 소스 자동 전환 순수 로직 — 구간 나누기(InputSourceSegmenter)·전환 계획·InputSourceStore
   LogStore.kt              화면 로그 (최근 300줄) + 파일 영속화(재시작 시 복원)
   LogFilePersistence.kt    최근 로그 300줄을 filesDir/macble-log.txt 에 비동기·저빈도 저장
   CrashReport.kt           크래시 리포트 텍스트 생성·파싱·비밀값 가림 (JVM 단위 테스트 대상)
@@ -381,6 +411,7 @@ app/src/test/java/com/hoonyplus/macble/BleHidDescriptorTest.kt  (v0.2.5) HoG 상
 app/src/test/java/com/hoonyplus/macble/SlackEchoGuardTest.kt  (v0.2.6) 에코 방지(6초 창) 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackMessageFilterTest.kt  (v0.2.6) 봇 메시지 판정 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackCommandsTest.kt  (v0.2.6) 단축키 명령 파싱 단위 테스트
+app/src/test/java/com/hoonyplus/macble/InputSourcePlanTest.kt  (v0.2.7) 입력 소스 구간·전환 계획·상태 추적 단위 테스트
 legacy/mac_server.py       (레거시) Android 8 BLE GATT 서버 — 지금은 불필요
 s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Windows)
 .github/workflows/build.yml
@@ -389,7 +420,8 @@ s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Window
 ## 문제 해결
 
 - **v0.2.5 에서 같은 메시지가 무한 반복(에코)**: v0.2.6 의 `SlackEchoGuard` 가 방금 입력한 글과 같은 메시지가 6초 안에 돌아오면 무시합니다. 로그에 `에코 무시: …` 가 찍힙니다. 맥북 Slack 창이 앞에 있어도 루프가 생기지 않습니다.
-- **한글이 입력되지 않거나 다른 글자가 됨**: 맥북 입력 소스를 `한국어 두벌식`으로 두세요. 영문·숫자·기호는 `영문(ABC)`일 때 정확합니다(한 입력 소스만 활성).
+- **한글이 입력되지 않거나 다른 글자가 됨**: 맥북 입력 소스를 `한국어 두벌식`으로 두세요. 영문·숫자·기호는 `영문(ABC)`일 때 정확합니다(한 입력 소스만 활성). v0.2.7 부터는 `한/영 입력 소스 자동 전환` 이 켜져 있으면 자동으로 전환합니다.
+- **v0.2.7 자동 전환에서 영문이 한글로(또는 그 반대로) 찍힘**: 맥북 **시스템 설정 > 키보드 > 키보드 단축키 > 입력 소스** 의 "이전 입력 소스 선택"이 **⌃Space** 인지 확인하고, 입력 소스를 손으로 바꿨다면 원래 소스로 되돌리거나 현재 소스와 같은 종류의 메시지를 한 번 보내 기억값을 맞추세요. 토글을 꺼서 수동 모드로 쓸 수도 있습니다.
 - **`!log` / `!cont` 가 동작하지 않음**: 메시지 전체가 정확히 `!log` / `!cont` 여야 합니다(앞뒤 공백 허용). 맥북 Shortcuts 앱에 ⌃⌥E·⌃⌥Z 단축어가 등록돼 있고 `Allow Running Scripts` 가 켜져 있어야 합니다([mac/README.md](mac/README.md)).
 - **v0.2.5 에서 봇 메시지(`claude-bt` 로그·Slack CLI 테스트)가 입력되지 않음**: v0.2.6 에서 우리 봇 메시지를 허용하도록 고쳤습니다(`SlackMessageFilter`). 로그에서 `auth.test` 결과와 `메시지 수신 (봇 …)` 를 확인하세요.
 - **v0.2.5 BLE HID 가 아이폰/맥북 목록에 안 보임**: `BLE HID 시작` 후 상태가 `BLE 광고 중` 인지 확인하세요. `BLE 광고 실패: DATA_TOO_LARGE` 면 이름이 너무 길어 자동으로 Scan Response 로 옮겨 재시도합니다(로그에 `광고 데이터(축소)`). `isMultipleAdvertisementSupported=false` 오류면 그 기기는 BLE peripheral 광고를 지원하지 않습니다.

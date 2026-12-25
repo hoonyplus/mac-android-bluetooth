@@ -26,9 +26,9 @@ class AppContainer(context: Context) {
 
     /** 화면 로그(최근 300줄). `filesDir/macble-log.txt` 에 비동기로 저장하고 앱 시작 시 복원한다. */
     val logs = LogStore(LogFilePersistence(File(appContext.filesDir, "macble-log.txt")))
-    val hid = HidKeyboardManager(context, logs) { prefs.loadBluetoothName() }
+    val hid = HidKeyboardManager(context, logs, { prefs.loadBluetoothName() }, prefs)
     /** BLE HID over GATT 모드 (v0.2.5). Classic BT 를 우회한다. */
-    val ble = BleHidKeyboardManager(context, logs) { prefs.loadBluetoothName() }
+    val ble = BleHidKeyboardManager(context, logs, { prefs.loadBluetoothName() }, prefs)
     private val echoGuard = SlackEchoGuard()
     val slack = SlackSocketManager(context, logs, prefs) { incoming ->
         // 단축키 명령 (v0.2.6): `!log` → ⌃⌥E, `!cont` → ⌃⌥Z. 텍스트는 입력하지 않는다.

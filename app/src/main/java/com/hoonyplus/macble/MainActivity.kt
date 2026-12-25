@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private var autoEnter by mutableStateOf(true)
     private var slackEnabled by mutableStateOf(false)
     private var keepScreenOn by mutableStateOf(true)
+    private var autoInputSwitch by mutableStateOf(true)
     private var btNameInput by mutableStateOf(AppPrefs.DEFAULT_BLUETOOTH_NAME)
     private var hidMode by mutableStateOf(HidMode.BLE)
 
@@ -119,6 +120,7 @@ class MainActivity : ComponentActivity() {
         channelId = cfg.channelId
         autoEnter = cfg.autoEnter
         keepScreenOn = container.prefs.loadKeepScreenOn()
+        autoInputSwitch = container.prefs.isAutoInputSwitchEnabled()
         btNameInput = container.prefs.loadBluetoothName()
         hidMode = container.prefs.loadHidMode()
 
@@ -229,7 +231,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.2.6",
+                        "MacBLE v0.2.7",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -586,6 +588,45 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // ── 한/영 입력 소스 자동 전환 토글 (v0.2.7) ────────
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "한/영 입력 소스 자동 전환 (Ctrl+Space)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "켜면 글자 종류가 한글↔영문으로 바뀔 때마다 macOS 입력 소스를 Ctrl+Space(이전 입력 소스로 전환)로 바꾸고 200ms 뒤 다음 구간을 입력합니다. 공백·줄바꿈은 앞 구간에, 숫자·기호는 영문(ABC)에 붙입니다. 마지막으로 입력한 구간 종류를 기억해 다음 메시지 첫 구간이 다르면 먼저 전환합니다. 기본 ON. 맥북 입력 소스를 손으로 바꾸면 기억된 상태와 어긋날 수 있습니다.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "기억된 입력 소스: ${
+                                when (container.prefs.lastInputSource()) {
+                                    InputSourceKind.HANGUL -> "한글"
+                                    InputSourceKind.ASCII -> "영문(ABC)"
+                                    null -> "알 수 없음(첫 구간은 전환 없이 입력)"
+                                }
+                            }",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFB26A00)
+                        )
+                    }
+                    Switch(
+                        checked = autoInputSwitch,
+                        onCheckedChange = { on ->
+                            autoInputSwitch = on
+                            container.prefs.saveAutoInputSwitch(on)
+                            container.logs.add("설정", "한/영 입력 소스 자동 전환: ${if (on) "켬" else "끔"}")
+                        }
+                    )
+                }
+            }
+
             // ── 수동 전송 테스트 ─────────────────────────────────────
             item {
                 Column(modifier = Modifier.padding(top = 14.dp)) {
@@ -595,7 +636,12 @@ class MainActivity : ComponentActivity() {
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "선택된 HID 모드(${if (hidMode == HidMode.BLE) "BLE" else "Classic"})로 전송합니다. 한글은 맥북 입력 소스가 한국어 두벌식일 때, 영문·숫자·기호는 영문(ABC)일 때 그대로 입력됩니다.",
+                        "선택된 HID 모드(${if (hidMode == HidMode.BLE) "BLE" else "Classic"})로 전송합니다." +
+                            if (autoInputSwitch) {
+                                " 한/영 입력 소스 자동 전환이 켜져 있어 섞인 문장도 글자 종류마다 Ctrl+Space로 입력 소스를 바꿔 입력합니다(한글=한국어 두벌식, 영문·숫자·기호=영문 ABC)."
+                            } else {
+                                " 자동 전환이 꺼져 있어 한글은 맥북 입력 소스가 한국어 두벌식일 때, 영문·숫자·기호는 영문(ABC)일 때 그대로 입력됩니다."
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFB26A00)
                     )

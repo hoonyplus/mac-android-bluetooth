@@ -9,7 +9,7 @@ enum class HidMode { CLASSIC, BLE }
  * 앱 내부 저장소(SharedPreferences, MODE_PRIVATE)에 Slack 설정을 저장한다.
  * 토큰은 로그·화면·커밋에 출력하지 않는다. (android:allowBackup="false" 로 백업 제외)
  */
-class AppPrefs(context: Context) {
+class AppPrefs(context: Context) : InputSourceStore {
 
     data class SlackConfig(
         val appToken: String = "",
@@ -69,6 +69,32 @@ class AppPrefs(context: Context) {
             .apply()
     }
 
+    // ── 한/영 입력 소스 자동 전환 (v0.2.7) ──────────────────────────
+
+    /** 공용 설정 `auto_input_switch` — 글자 종류가 바뀔 때 Ctrl+Space 로 입력 소스를 전환. 기본 켜짐(true). */
+    override fun isAutoInputSwitchEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_INPUT_SWITCH, true)
+
+    fun saveAutoInputSwitch(enabled: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_AUTO_INPUT_SWITCH, enabled)
+            .apply()
+    }
+
+    /** 마지막으로 타이핑한 구간 종류 = 지금 맥북 입력 소스라고 가정하는 값. 저장값이 없으면 null. */
+    override fun lastInputSource(): InputSourceKind? =
+        when (prefs.getString(KEY_LAST_INPUT_SOURCE, "")) {
+            InputSourceKind.HANGUL.storageValue -> InputSourceKind.HANGUL
+            InputSourceKind.ASCII.storageValue -> InputSourceKind.ASCII
+            else -> null
+        }
+
+    /** 입력 소스 추정값 저장(null 이면 지움). 앱 재시작에도 유지된다. */
+    override fun saveLastInputSource(kind: InputSourceKind?) {
+        prefs.edit()
+            .putString(KEY_LAST_INPUT_SOURCE, kind?.storageValue ?: "")
+            .apply()
+    }
+
     companion object {
         /** 블루투스 어댑터 이름 기본값 — 맥북 Bluetooth 목록에 키보드 이름처럼 보이게. */
         const val DEFAULT_BLUETOOTH_NAME = "MacBLE Keyboard"
@@ -85,5 +111,7 @@ class AppPrefs(context: Context) {
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         private const val KEY_BLUETOOTH_NAME = "bluetooth_name"
         private const val KEY_HID_MODE = "hid_mode"
+        private const val KEY_AUTO_INPUT_SWITCH = "auto_input_switch"
+        private const val KEY_LAST_INPUT_SOURCE = "last_input_source"
     }
 }

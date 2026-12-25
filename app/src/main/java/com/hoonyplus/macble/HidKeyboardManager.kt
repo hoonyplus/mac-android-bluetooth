@@ -152,7 +152,9 @@ class HidKeyboardManager(
     context: Context,
     private val logs: LogStore,
     /** registerApp() 의 SDP 레코드 이름으로 쓸 표시 이름(기본 HidDescriptor.DEVICE_NAME). */
-    private val deviceNameProvider: () -> String = { HidDescriptor.DEVICE_NAME }
+    private val deviceNameProvider: () -> String = { HidDescriptor.DEVICE_NAME },
+    /** 한/영 입력 소스 자동 전환 설정·상태(v0.2.7). null 이면 자동 전환을 하지 않는다. */
+    private val inputSourceStore: InputSourceStore? = null
 ) {
 
     private val appContext = context.applicationContext
@@ -864,7 +866,13 @@ class HidKeyboardManager(
         logs.add("HID", "연결 상태: 연결됨 — $name (${device.address})")
     }
 
-    /** 문자열을 HID 키로 전송한다. 연결돼 있지 않으면 false. */
+    /**
+     * 문자열을 HID 키로 전송한다. 연결돼 있지 않으면 false.
+     *
+     * v0.2.7: `auto_input_switch` 가 켜져 있으면 텍스트를 한글/ASCII 연속 구간으로 나누고,
+     * 구간 종류가 바뀔 때마다 Ctrl+Space(이전 입력 소스로 전환)를 보낸 뒤 짧게 기다렸다가 다음 구간을 입력한다.
+     * 모든 구간을 끝까지 입력했을 때만 마지막 구간 종류를 맥북 입력 소스 추정값으로 저장한다(중간 실패 시 확정하지 않음).
+     */
     fun sendText(
         text: String,
         enterAfter: Boolean = false,
@@ -877,24 +885,73 @@ class HidKeyboardManager(
             logs.add(source, "MacBook이 연결되지 않아 전송하지 못했습니다")
             return false
         }
-        val plan = HidKeyMap.textToStrokes(text)
-        val strokes = ArrayList<KeyStroke>(plan.strokes.size + 1)
-        strokes.addAll(plan.strokes)
-        if (enterAfter) strokes.add(KeyStroke(HidModifier.NONE, HidKeyMap.KEY_ENTER))
-        if (plan.skippedCount > 0) {
-            logs.add(
-                source,
-                "HID로 보낼 수 없는 문자 ${plan.skippedCount}개를 건너뜀 (${plan.skippedChars}) — 한글은 맥북 입력 소스를 한국어 두벌식, 영문·기호는 영문(ABC)으로 두세요"
-            )
-        }
-        if (strokes.isEmpty()) return false
-        val preview = text.replace("\n", "\\n").take(60)
-        logs.add(source, "전송(${strokes.size}타${if (enterAfter) ", Enter" else ""}): $preview")
+        // 입력할 문자가 하나도 없으면(이모지만 있는 텍스트 등) 예전처럼 false.
+        val probe = HidKeyMap.textToStrokes(text)
+        if (probe.strokes.isEmpty() && !enterAfter) return false
         scope.launch {
+            var success = true
+            var plan: InputSourcePlan? = null
             sendMutex.withLock {
-                for (stroke in strokes) {
-                    if (!sendStroke(device, stroke)) break
+                val store = inputSourceStore
+                val autoSwitch = store?.isAutoInputSwitchEnabled() ?: false
+                val current = store?.lastInputSource()
+                val p = InputSourceSegmenter.plan(text, current, autoSwitch)
+                plan = p
+                // 구간별 키 입력 열과 건너뛴 문자를 합산한다.
+                val runPlans = p.steps.map { HidKeyMap.textToStrokes(it.run.text) }
+                val totalStrokes = p.steps.indices.sumOf { i -> runPlans[i].strokes.size } +
+                    p.switchCount + if (enterAfter) 1 else 0
+                val skippedCount = runPlans.sumOf { it.skippedCount }
+                val skippedChars = runPlans.joinToString("") { it.skippedChars }.take(24)
+                if (skippedCount > 0) {
+                    logs.add(
+                        source,
+                        "HID로 보낼 수 없는 문자 ${skippedCount}개를 건너뜀 (${skippedChars}) — 한글은 맥북 입력 소스를 한국어 두벌식, 영문·기호는 영문(ABC)으로 두세요"
+                    )
                 }
+                val preview = text.replace("\n", "\\n").take(60)
+                logs.add(
+                    source,
+                    "전송(${totalStrokes}타${if (enterAfter) ", Enter" else ""}${if (p.switchCount > 0) ", 입력 소스 전환 ${p.switchCount}회" else ""}): $preview"
+                )
+                for (i in p.steps.indices) {
+                    val step = p.steps[i]
+                    if (step.switchBefore) {
+                        if (!sendStroke(device, InputSourceSegmenter.SWITCH_STROKE)) {
+                            success = false
+                            break
+                        }
+                        // IME 가 입력 소스 전환을 인식할 시간을 준다.
+                        delay(InputSourceSegmenter.SWITCH_DELAY_MS)
+                    }
+                    for (stroke in runPlans[i].strokes) {
+                        if (!sendStroke(device, stroke)) {
+                            success = false
+                            break
+                        }
+                    }
+                    if (!success) break
+                }
+                if (success && enterAfter) {
+                    success = sendStroke(device, KeyStroke(HidModifier.NONE, HidKeyMap.KEY_ENTER))
+                }
+            }
+            val finishedPlan = plan
+            if (success) {
+                val store = inputSourceStore
+                val resulting = finishedPlan?.resultingSource
+                // auto_input_switch 가 켜져 있을 때만(plan.resultingSource 가 null 이 아닐 때) 상태를 확정한다.
+                if (store != null && resulting != null && store.isAutoInputSwitchEnabled()) {
+                    store.saveLastInputSource(resulting)
+                }
+                if (finishedPlan != null && finishedPlan.switchCount > 0) {
+                    logs.add(
+                        source,
+                        "입력 소스 자동 전환 ${finishedPlan.switchCount}회(Ctrl+Space) — 현재 추정: ${resulting?.label ?: "?"}"
+                    )
+                }
+            } else if (finishedPlan != null && finishedPlan.switchCount > 0) {
+                logs.add(source, "전송 실패 — 입력 소스 상태를 확정하지 않았습니다")
             }
             onFinished?.invoke()
         }
