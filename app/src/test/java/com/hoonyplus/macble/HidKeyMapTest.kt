@@ -40,11 +40,78 @@ class HidKeyMapTest {
     }
 
     @Test
-    fun koreanIsSkippedAndCounted() {
-        val plan = HidKeyMap.textToStrokes("한글ab")
-        assertEquals(2, plan.strokes.size)
+    fun unsupportedCharsAreSkippedAndCounted() {
+        val plan = HidKeyMap.textToStrokes("ab😀cd")
+        assertEquals(4, plan.strokes.size)
+        // 이모지는 서로게이트 쌍(2 char)이라 두 글자로 센다.
         assertEquals(2, plan.skippedCount)
-        assertEquals("한글", plan.skippedChars)
+        assertEquals("😀", plan.skippedChars)
+    }
+
+    // ── 한글 두벌식 (v0.2.6) ─────────────────────────────────────
+
+    @Test
+    fun koreanHangulIsTypedWithTwoSetLayout() {
+        // 한 = ㅎ(g) ㅏ(k) ㄴ(s), 글 = ㄱ(r) ㅡ(m) ㄹ(f)
+        val plan = HidKeyMap.textToStrokes("한글")
+        assertEquals(0, plan.skippedCount)
+        assertEquals("gksrmf", layoutKeys(plan))
+    }
+
+    @Test
+    fun koreanCompoundFinals() {
+        // 값 = ㄱ(r) ㅏ(k) ㅄ(q t)
+        assertEquals("rkqt", layoutKeys(HidKeyMap.textToStrokes("값")))
+        // 닭 = ㄷ(e) ㅏ(k) ㄺ(f r)
+        assertEquals("ekfr", layoutKeys(HidKeyMap.textToStrokes("닭")))
+        // 읽 = ㅇ(d) ㅣ(l) ㄺ(f r)
+        assertEquals("dlfr", layoutKeys(HidKeyMap.textToStrokes("읽")))
+        // 괜찮 = ㄱ(r) ㅙ(h o) ㄴ(s) / ㅊ(c) ㅏ(k) ㄶ(s g)
+        assertEquals("rhoscksg", layoutKeys(HidKeyMap.textToStrokes("괜찮")))
+        // 뷁 = ㅂ(q) ㅞ(n p) ㄺ(f r)
+        assertEquals("qnpfr", layoutKeys(HidKeyMap.textToStrokes("뷁")))
+    }
+
+    @Test
+    fun koreanDoubleConsonantsAndShiftVowels() {
+        // 깎 = Shift+ㄱ(R) ㅏ(k) Shift+ㄱ(R)
+        assertEquals("RkR", layoutKeys(HidKeyMap.textToStrokes("깎")))
+        // 예 = ㅇ(d) Shift+ㅔ(P)
+        assertEquals("dP", layoutKeys(HidKeyMap.textToStrokes("예")))
+        // 얘 = ㅇ(d) Shift+ㅐ(O)
+        assertEquals("dO", layoutKeys(HidKeyMap.textToStrokes("얘")))
+        // 왜 = ㅇ(d) ㅙ(h o), 위 = ㅇ(d) ㅟ(n l), 의 = ㅇ(d) ㅢ(m l)
+        assertEquals("dho", layoutKeys(HidKeyMap.textToStrokes("왜")))
+        assertEquals("dnl", layoutKeys(HidKeyMap.textToStrokes("위")))
+        assertEquals("dml", layoutKeys(HidKeyMap.textToStrokes("의")))
+        // Shift 조합은 HID 수정키 SHIFT 비트로 전송된다.
+        val strokes = HidKeyMap.textToStrokes("깎").strokes
+        assertEquals(HidModifier.SHIFT, strokes[0].modifier)
+        assertEquals(0x15, strokes[0].keyCode) // r
+        assertEquals(HidModifier.NONE, strokes[1].modifier)
+    }
+
+    @Test
+    fun koreanStandaloneJamoAndMixedText() {
+        // 호환 자모 단독: ㅋㅋ = z z, ㅏ = k
+        assertEquals("zz", layoutKeys(HidKeyMap.textToStrokes("ㅋㅋ")))
+        assertEquals("k", layoutKeys(HidKeyMap.textToStrokes("ㅏ")))
+        // 한글 + 영문 혼합: 한(글) 6타 + ab 2타, 건너뜀 0
+        val plan = HidKeyMap.textToStrokes("한글ab")
+        assertEquals(8, plan.strokes.size)
+        assertEquals(0, plan.skippedCount)
+        assertEquals("gksrmfab", layoutKeys(plan))
+        // 경계: "간ㅏ" 는 기계적으로 ㄱㅏㄴ + ㅏ = rksk (IME 조합 결과는 입력 소스 규칙에 따른다)
+        assertEquals("rksk", layoutKeys(HidKeyMap.textToStrokes("간ㅏ")))
+    }
+
+    private fun layoutKeys(plan: TypingPlan): String {
+        val sb = StringBuilder()
+        for (s in plan.strokes) {
+            val ch = ('a' + (s.keyCode - 0x04))
+            sb.append(if ((s.modifier and HidModifier.SHIFT) != 0) ch.uppercaseChar() else ch)
+        }
+        return sb.toString()
     }
 
     @Test

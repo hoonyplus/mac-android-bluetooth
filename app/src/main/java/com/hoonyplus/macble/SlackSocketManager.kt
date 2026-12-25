@@ -71,7 +71,13 @@ class SlackSocketManager(
     private var job: Job? = null
 
     private var appToken = ""
+    private var botToken = ""
     private var channelId = ""
+
+    // v0.2.6: 우리 봇 메시지도 HID 로 입력한다. 기본값은 관찰된 봇 ID, auth.test 성공 시 거기서 얻은 ID 도 더한다.
+    @Volatile private var ownBotIds: Set<String> = setOf(SlackMessageFilter.OWN_BOT_ID)
+    @Volatile private var ownUserIds: Set<String> = setOf(SlackMessageFilter.OWN_USER_ID)
+    private var identityResolved = false
 
     private val seenEventIds = object : LinkedHashMap<String, Boolean>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 200
@@ -100,7 +106,11 @@ class SlackSocketManager(
             return false
         }
         appToken = token
+        botToken = cfg.botToken.trim()
         channelId = channel
+        ownBotIds = setOf(SlackMessageFilter.OWN_BOT_ID)
+        ownUserIds = setOf(SlackMessageFilter.OWN_USER_ID)
+        identityResolved = false
         running = true
         _state.value = SlackUiState(SlackState.CONNECTING, "연결 준비 중...")
         logs.add("Slack", "Socket Mode 시작 (채널 $channel)")
@@ -135,6 +145,10 @@ class SlackSocketManager(
         var attempt = 0
         while (running) {
             try {
+                if (!identityResolved) {
+                    identityResolved = true
+                    resolveOwnIdentity()
+                }
                 if (attempt > 0) {
                     _state.value = _state.value.copy(state = SlackState.RECONNECTING, detail = "재연결 중...")
                 }
@@ -160,6 +174,51 @@ class SlackSocketManager(
         }
         if (_state.value.state != SlackState.ERROR) {
             _state.value = SlackUiState(SlackState.STOPPED, "꺼짐")
+        }
+    }
+
+    /**
+     * Bot Token 으로 `auth.test` 를 호출해 우리 봇의 bot_id/user_id 를 알아내 허용 목록에 더한다.
+     * 토큰이 없거나 호출이 실패하면 [SlackMessageFilter] 의 기본 상수(폴백)로 동작한다.
+     */
+    private fun resolveOwnIdentity() {
+        val token = botToken
+        if (token.isEmpty()) {
+            logs.add("Slack", "Bot Token 이 없어 기본 봇 ID(${SlackMessageFilter.OWN_BOT_ID}) 기준으로 우리 봇 메시지를 허용합니다")
+            return
+        }
+        try {
+            val request = Request.Builder()
+                .url(AUTH_TEST_URL)
+                .header("Authorization", "Bearer $token")
+                .post("".toRequestBody(FORM_MEDIA_TYPE))
+                .build()
+            val apiClient = client.newBuilder()
+                .readTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS)
+                .build()
+            apiClient.newCall(request).execute().use { response ->
+                val json = try {
+                    JSONObject(response.body?.string().orEmpty())
+                } catch (_: Exception) {
+                    null
+                }
+                if (json == null || !json.optBoolean("ok", false)) {
+                    val error = json?.optString("error", "unknown_error") ?: "HTTP ${response.code}"
+                    logs.add("Slack", "auth.test 실패($error) — 기본 봇 ID(${SlackMessageFilter.OWN_BOT_ID}) 기준으로 동작")
+                    return
+                }
+                val botId = json.optString("bot_id", "")
+                val userId = json.optString("user_id", "")
+                if (botId.isNotBlank()) ownBotIds = ownBotIds + botId
+                if (userId.isNotBlank()) ownUserIds = ownUserIds + userId
+                logs.add(
+                    "Slack",
+                    "봇 신원 확인: bot_id=${botId.ifBlank { "-" }}, user_id=${userId.ifBlank { "-" }} — 우리 봇 메시지도 HID 로 입력합니다"
+                )
+            }
+        } catch (e: Exception) {
+            logs.add("Slack", "auth.test 오류: ${e.message ?: e.javaClass.simpleName} — 기본 봇 ID(${SlackMessageFilter.OWN_BOT_ID}) 기준으로 동작")
         }
     }
 
@@ -298,17 +357,18 @@ class SlackSocketManager(
 
     private fun handleEvent(payload: JSONObject, event: JSONObject) {
         if (event.optString("type") != "message") return
-        // 봇 메시지와 subtype 이벤트(편집·삭제·채널 입장 등)는 무시한다.
-        if (!event.isNull("bot_id")) return
-        val subtype = event.optString("subtype", "")
-        if (subtype.isNotEmpty()) return
+        // subtype 이벤트(편집·삭제·채널 입장 등)는 계속 무시한다.
+        // bot_id 가 있더라도 우리 봇이 보낸 메시지는 통과시킨다 (v0.2.6 — 봇 로그·Slack CLI 테스트 메시지).
+        val subtype = if (event.isNull("subtype")) "" else event.optString("subtype", "")
+        val botId = if (event.isNull("bot_id")) "" else event.optString("bot_id", "")
+        val user = event.optString("user", "unknown")
+        if (!SlackMessageFilter.shouldAccept(subtype, botId, user, ownBotIds, ownUserIds)) return
         val channel = event.optString("channel", "")
         if (channel != channelId) return
         val text = event.optString("text", "")
         if (text.isBlank()) return
         val eventId = payload.optString("event_id", "")
         if (eventId.isNotEmpty() && !firstTime(eventId)) return
-        val user = event.optString("user", "unknown")
         val ts = event.optString("ts", "")
         val now = synchronized(timeFormat) { timeFormat.format(Date()) }
         _state.value = _state.value.copy(
@@ -317,7 +377,8 @@ class SlackSocketManager(
             lastMessageAt = now
         )
         val preview = text.replace("\n", " ").take(60)
-        logs.add("Slack", "메시지 수신 ($user): $preview${if (text.length > 60) "…" else ""}")
+        val sender = if (botId.isNotBlank()) "봇 $botId" else user
+        logs.add("Slack", "메시지 수신 ($sender): $preview${if (text.length > 60) "…" else ""}")
         onMessage(IncomingMessage(channel, user, text, ts))
     }
 
@@ -327,6 +388,7 @@ class SlackSocketManager(
 
     companion object {
         private const val CONNECTIONS_OPEN_URL = "https://slack.com/api/apps.connections.open"
+        private const val AUTH_TEST_URL = "https://slack.com/api/auth.test"
         private const val PING_INTERVAL_MS = 30_000L
         private val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded".toMediaType()
     }

@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.2.5",
+                        "MacBLE v0.2.6",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -595,7 +595,7 @@ class MainActivity : ComponentActivity() {
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "선택된 HID 모드(${if (hidMode == HidMode.BLE) "BLE" else "Classic"})로 전송합니다. 맥북 입력 소스를 영문(ABC)으로 둔 상태에서 영문·숫자·기호가 전송됩니다. 한글 등은 건너뜁니다.",
+                        "선택된 HID 모드(${if (hidMode == HidMode.BLE) "BLE" else "Classic"})로 전송합니다. 한글은 맥북 입력 소스가 한국어 두벌식일 때, 영문·숫자·기호는 영문(ABC)일 때 그대로 입력됩니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFB26A00)
                     )
@@ -686,7 +686,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     Text(
-                        "ON이면 포그라운드 서비스로 화면이 꺼져도 유지됩니다. Slack 앱에서 Socket Mode를 켜고 App-Level Token(connections:write)을 만든 뒤, 봇을 채널에 초대하세요.",
+                        "ON이면 포그라운드 서비스로 화면이 꺼져도 유지됩니다. Slack 앱에서 Socket Mode를 켜고 App-Level Token(connections:write)을 만든 뒤, 봇을 채널에 초대하세요. 우리 봇(claude-bt)이 보낸 메시지도 입력되고, 방금 입력한 글이 되돌아온 에코는 무시합니다. `!log` → ⌃⌥E, `!cont` → ⌃⌥Z 단축키를 보냅니다.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(6.dp))

@@ -27,11 +27,15 @@ data class TypingPlan(
 )
 
 /**
- * US 배열(영문 ABC) USB HID 키보드 스캔코드 매핑.
+ * USB HID 키보드 스캔코드 매핑.
  *
  * USB HID 키보드는 하드웨어 키 위치(Usage ID)만 보내므로, 맥북 입력 소스가
- * 영문(ABC)일 때 이 매핑이 그대로 영문/숫자/기호가 된다. 한글 두벌식 등 다른
- * 배열이 필요하면 이 파일에 별도 매핑(예: 두벌식 자모 → 키 위치)을 추가하면 된다.
+ * 영문(ABC)일 때 US 배열 매핑이 그대로 영문/숫자/기호가 된다.
+ *
+ * v0.2.6 부터 한글 음절(U+AC00~U+D7A3)과 호환 자모도 지원한다. 맥북 입력 소스가
+ * **한국어 두벌식**일 때 QWERTY 키 위치 전송으로 한글이 조합되도록 두벌식
+ * 자모 → 키 위치 매핑을 사용한다(겹모음·겹받침·Shift 조합 포함). 다만 입력 소스는
+ * 하나만 활성되므로 영문/기호는 ABC, 한글은 한국어 두벌식일 때 각각 정확히 입력된다.
  */
 object HidKeyMap {
     // Usage ID (Keyboard/Keypad page 0x07)
@@ -155,10 +159,134 @@ object HidKeyMap {
         "OPTION" to HidModifier.ALT
     )
 
+    // ── 한글 두벌식 자판 (v0.2.6) ─────────────────────────────────
+    // macOS 입력 소스 '한국어 두벌식' 기준 QWERTY 키 위치.
+
+    /** Shift 를 더한 키 입력 (두벌식의 ㄲ·ㄸ·ㅃ·ㅆ·ㅉ, ㅒ·ㅖ). */
+    private fun shifted(base: Char): KeyStroke {
+        val stroke = charTable.getValue(base)
+        return KeyStroke(HidModifier.SHIFT, stroke.keyCode)
+    }
+
+    /** 소문자 키 문자들 → 키 입력 열 (예: keys('h', 'k') = ㅘ). */
+    private fun keys(vararg chars: Char): List<KeyStroke> = chars.map { charTable.getValue(it) }
+
+    /** 초성·종성 자음 → 두벌식 키. ㄲㄸㅃㅆㅉ 는 Shift 조합. */
+    private val hangulConsonantKeys: Map<Char, KeyStroke> = mapOf(
+        'ㄱ' to charTable.getValue('r'),
+        'ㄲ' to shifted('r'),
+        'ㄴ' to charTable.getValue('s'),
+        'ㄷ' to charTable.getValue('e'),
+        'ㄸ' to shifted('e'),
+        'ㄹ' to charTable.getValue('f'),
+        'ㅁ' to charTable.getValue('a'),
+        'ㅂ' to charTable.getValue('q'),
+        'ㅃ' to shifted('q'),
+        'ㅅ' to charTable.getValue('t'),
+        'ㅆ' to shifted('t'),
+        'ㅇ' to charTable.getValue('d'),
+        'ㅈ' to charTable.getValue('w'),
+        'ㅉ' to shifted('w'),
+        'ㅊ' to charTable.getValue('c'),
+        'ㅋ' to charTable.getValue('z'),
+        'ㅌ' to charTable.getValue('x'),
+        'ㅍ' to charTable.getValue('v'),
+        'ㅎ' to charTable.getValue('g')
+    )
+
+    /** 중성 모음 → 두벌식 키 연속. ㅒ=Shift+ㅐ(o), ㅖ=Shift+ㅔ(p), 겹모음은 두 키. */
+    private val hangulVowelKeys: Map<Char, List<KeyStroke>> = mapOf(
+        'ㅏ' to keys('k'),
+        'ㅐ' to keys('o'),
+        'ㅑ' to keys('i'),
+        'ㅒ' to listOf(shifted('o')),
+        'ㅓ' to keys('j'),
+        'ㅔ' to keys('p'),
+        'ㅕ' to keys('u'),
+        'ㅖ' to listOf(shifted('p')),
+        'ㅗ' to keys('h'),
+        'ㅘ' to keys('h', 'k'),
+        'ㅙ' to keys('h', 'o'),
+        'ㅚ' to keys('h', 'l'),
+        'ㅛ' to keys('y'),
+        'ㅜ' to keys('n'),
+        'ㅝ' to keys('n', 'j'),
+        'ㅞ' to keys('n', 'p'),
+        'ㅟ' to keys('n', 'l'),
+        'ㅠ' to keys('b'),
+        'ㅡ' to keys('m'),
+        'ㅢ' to keys('m', 'l'),
+        'ㅣ' to keys('l')
+    )
+
+    /** 종성 자음 → 두벌식 키 연속. 겹받침(ㄳ, ㄺ, ㅄ 등)은 두 키로 보낸다. */
+    private val hangulFinalKeys: Map<Char, List<KeyStroke>> = mapOf(
+        'ㄱ' to keys('r'),
+        'ㄲ' to listOf(shifted('r')),
+        'ㄳ' to keys('r', 't'),
+        'ㄴ' to keys('s'),
+        'ㄵ' to keys('s', 'w'),
+        'ㄶ' to keys('s', 'g'),
+        'ㄷ' to keys('e'),
+        'ㄹ' to keys('f'),
+        'ㄺ' to keys('f', 'r'),
+        'ㄻ' to keys('f', 'a'),
+        'ㄼ' to keys('f', 'q'),
+        'ㄽ' to keys('f', 't'),
+        'ㄾ' to keys('f', 'x'),
+        'ㄿ' to keys('f', 'v'),
+        'ㅀ' to keys('f', 'g'),
+        'ㅁ' to keys('a'),
+        'ㅂ' to keys('q'),
+        'ㅄ' to keys('q', 't'),
+        'ㅅ' to keys('t'),
+        'ㅆ' to listOf(shifted('t')),
+        'ㅇ' to keys('d'),
+        'ㅈ' to keys('w'),
+        'ㅊ' to keys('c'),
+        'ㅋ' to keys('z'),
+        'ㅌ' to keys('x'),
+        'ㅍ' to keys('v'),
+        'ㅎ' to keys('g')
+    )
+
+    private const val HANGUL_FIRST = 0xAC00
+    private const val HANGUL_LAST = 0xD7A3
+    private const val HANGUL_INITIALS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+    private const val HANGUL_MEDIALS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+    private const val HANGUL_FINALS = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+
+    /**
+     * 한글 음절(초성+중성(+종성))과 호환 자모(ㄱ, ㅏ, ㅙ, ㄳ 등)를 두벌식 키 입력으로 바꾼다.
+     * 맥북 IME 가 조합하므로 음절마다 초성 → 중성 → 종성 순서의 자모 키만 보내면 된다.
+     * (예: "한" = ㅎ(g) ㅏ(k) ㄴ(s), "값" = ㄱ(r) ㅏ(k) ㅄ(q t)).
+     * 한글 음절과 단독 자모가 경계에 붙는 경우(예: "간ㅏ")는 IME 규칙에 따라 조합 결과가
+     * 달라질 수 있다 — 받침 ㄴ 뒤의 ㅏ 는 macOS IME 가 다음 음절 초성으로 옮겨 "가나" 로 보일 수 있다.
+     */
+    private fun hangulStrokes(c: Char): List<KeyStroke>? {
+        if (c in HANGUL_FIRST.toChar()..HANGUL_LAST.toChar()) {
+            val index = c.code - HANGUL_FIRST
+            val initial = index / (21 * 28)
+            val medial = (index % (21 * 28)) / 28
+            val finalIndex = index % 28
+            val out = ArrayList<KeyStroke>(5)
+            out.add(hangulConsonantKeys.getValue(HANGUL_INITIALS[initial]))
+            out.addAll(hangulVowelKeys.getValue(HANGUL_MEDIALS[medial]))
+            if (finalIndex > 0) out.addAll(hangulFinalKeys.getValue(HANGUL_FINALS[finalIndex - 1]))
+            return out
+        }
+        hangulConsonantKeys[c]?.let { return listOf(it) }
+        hangulVowelKeys[c]?.let { return it }
+        hangulFinalKeys[c]?.let { return it }
+        return null
+    }
+
     /**
      * 문자열을 HID 키 입력 열로 변환한다.
      * - '\n' → Enter, "\r\n" → Enter 하나, '\t' → Tab
-     * - US 배열로 표현할 수 없는 문자(한글, 이모지 등)는 건너뛰고 개수를 센다.
+     * - US 배열 ASCII(영문·숫자·기호) → 해당 키 위치
+     * - 한글 음절·호환 자모 → 두벌식 자판 키 위치(맥북 입력 소스 '한국어 두벌식')
+     * - 그 밖의 문자(이모지 등)는 건너뛰고 개수를 센다.
      */
     fun textToStrokes(text: String): TypingPlan {
         val strokes = ArrayList<KeyStroke>(text.length)
@@ -181,8 +309,13 @@ object HidKeyMap {
                     if (mapped != null) {
                         strokes.add(mapped)
                     } else {
-                        skippedCount++
-                        if (skipped.length < 24) skipped.append(c)
+                        val hangul = hangulStrokes(c)
+                        if (hangul != null) {
+                            strokes.addAll(hangul)
+                        } else {
+                            skippedCount++
+                            if (skipped.length < 24) skipped.append(c)
+                        }
                     }
                 }
             }

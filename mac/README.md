@@ -18,9 +18,9 @@
              └────────────────────────────────────────────────────────────────┘
 ```
 
-- 앱에서 `!log` → ⌃⌥E 발사, `!cont` → `claude --continue` 타이핑은 **MacBLE 다음 버전(v0.2.6)에 추가 예정**입니다(앱 쪽은 이 폴더 범위 밖).
+- 앱에서 Slack 메시지가 정확히 `!log` 이면 ⌃⌥E, `!cont` 이면 ⌃⌥Z 단축키를 발사합니다(MacBLE **v0.2.6** — `SlackCommands.kt`). 명령 텍스트는 타이핑하지 않으며, 현재 HID 모드(BLE/Classic)의 `sendShortcut` 으로 보냅니다.
 - `#claude-remote`(채널 ID `C0CVBMWSUKV`)는 이미 비공개 채널이고, 봇 `claude-bt`에 `chat:write` 권한이 있는 구성입니다.
-- 로그 메시지는 봇이 보내므로 `bot_id`가 붙고, MacBLE(`SlackSocketManager.kt`)는 **`bot_id`가 있는 메시지를 무시**합니다. 그래서 로그가 다시 키보드로 타이핑되는 루프는 없습니다.
+- 로그 메시지는 봇이 보내므로 `bot_id` 가 붙습니다. MacBLE **v0.2.6** 부터는 **우리 봇 메시지도 HID 로 입력**되며(`SlackMessageFilter.kt`), 맥북 Slack 창이 앞에 있을 때 그 글이 되돌아와 생기는 자기 에코 루프는 `SlackEchoGuard.kt`(6초 창)가 막습니다.
 
 ## 파일 목록
 

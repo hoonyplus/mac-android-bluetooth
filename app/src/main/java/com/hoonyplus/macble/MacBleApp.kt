@@ -29,15 +29,40 @@ class AppContainer(context: Context) {
     val hid = HidKeyboardManager(context, logs) { prefs.loadBluetoothName() }
     /** BLE HID over GATT 모드 (v0.2.5). Classic BT 를 우회한다. */
     val ble = BleHidKeyboardManager(context, logs) { prefs.loadBluetoothName() }
+    private val echoGuard = SlackEchoGuard()
     val slack = SlackSocketManager(context, logs, prefs) { incoming ->
+        // 단축키 명령 (v0.2.6): `!log` → ⌃⌥E, `!cont` → ⌃⌥Z. 텍스트는 입력하지 않는다.
+        val command = SlackCommands.parse(incoming.text)
+        if (command != null) {
+            val mode = prefs.loadHidMode()
+            val modeLabel = if (mode == HidMode.BLE) "BLE HID" else "Classic HID"
+            val sent = if (mode == HidMode.BLE) {
+                ble.sendShortcut(command.spec, source = "Slack")
+            } else {
+                hid.sendShortcut(command.spec, source = "Slack")
+            }
+            if (sent) {
+                logs.add("Slack", "단축키 명령 ${command.command} → ${command.spec} ($modeLabel)")
+            } else {
+                logs.add("Slack", "$modeLabel 기기가 연결되지 않아 단축키 ${command.command} 를 보내지 못했습니다")
+            }
+            return@SlackSocketManager
+        }
+        // 맥북 Slack 창이 앞에 있으면 입력한 글이 Slack 으로 다시 전송되어 에코로 돌아온다.
+        if (echoGuard.isEcho(incoming.text, System.currentTimeMillis())) {
+            logs.add("Slack", "에코 무시: 방금 입력한 글과 같아 다시 입력하지 않았습니다")
+            return@SlackSocketManager
+        }
         // 자동 Enter 옵션은 메시지가 올 때의 저장값을 따른다.
         val autoEnter = prefs.loadSlack().autoEnter
         // 현재 선택된 HID 모드(BLE/Classic)로 자동 라우팅한다.
         val mode = prefs.loadHidMode()
+        // 에코 판정 창은 다 타이핑을 마친 시점부터 센다(긴 글은 입력에 수십 초가 걸린다).
+        val onTyped: () -> Unit = { echoGuard.record(incoming.text, System.currentTimeMillis()) }
         val sent = if (mode == HidMode.BLE) {
-            ble.sendText(incoming.text, enterAfter = autoEnter, source = "Slack")
+            ble.sendText(incoming.text, enterAfter = autoEnter, source = "Slack", onFinished = onTyped)
         } else {
-            hid.sendText(incoming.text, enterAfter = autoEnter, source = "Slack")
+            hid.sendText(incoming.text, enterAfter = autoEnter, source = "Slack", onFinished = onTyped)
         }
         if (!sent) {
             val modeLabel = if (mode == HidMode.BLE) "BLE HID" else "Classic HID"

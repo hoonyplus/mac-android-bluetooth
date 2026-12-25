@@ -865,7 +865,12 @@ class HidKeyboardManager(
     }
 
     /** 문자열을 HID 키로 전송한다. 연결돼 있지 않으면 false. */
-    fun sendText(text: String, enterAfter: Boolean = false, source: String = "수동"): Boolean {
+    fun sendText(
+        text: String,
+        enterAfter: Boolean = false,
+        source: String = "수동",
+        onFinished: (() -> Unit)? = null
+    ): Boolean {
         if (text.isEmpty() && !enterAfter) return false
         val device = connectedDevice
         if (!registered || device == null) {
@@ -879,7 +884,7 @@ class HidKeyboardManager(
         if (plan.skippedCount > 0) {
             logs.add(
                 source,
-                "HID로 보낼 수 없는 문자 ${plan.skippedCount}개를 건너뜀 (${plan.skippedChars}) — 맥북 입력 소스를 영문(ABC)으로 두세요"
+                "HID로 보낼 수 없는 문자 ${plan.skippedCount}개를 건너뜀 (${plan.skippedChars}) — 한글은 맥북 입력 소스를 한국어 두벌식, 영문·기호는 영문(ABC)으로 두세요"
             )
         }
         if (strokes.isEmpty()) return false
@@ -891,6 +896,7 @@ class HidKeyboardManager(
                     if (!sendStroke(device, stroke)) break
                 }
             }
+            onFinished?.invoke()
         }
         return true
     }
