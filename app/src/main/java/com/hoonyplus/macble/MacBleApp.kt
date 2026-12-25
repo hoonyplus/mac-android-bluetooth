@@ -31,7 +31,7 @@ class AppContainer(context: Context) {
     val ble = BleHidKeyboardManager(context, logs, { prefs.loadBluetoothName() }, prefs)
     private val echoGuard = SlackEchoGuard()
     val slack = SlackSocketManager(context, logs, prefs) { incoming ->
-        // 단축키 명령 (v0.2.6): `!log` → ⌃⌥E, `!cont` → ⌃⌥Z. 텍스트는 입력하지 않는다.
+        // 단축키 명령 (v0.2.6): `!log` → ⌃⇧E(v0.2.8), `!cont` → ⌃⌥Z. 텍스트는 입력하지 않는다.
         val command = SlackCommands.parse(incoming.text)
         if (command != null) {
             val mode = prefs.loadHidMode()

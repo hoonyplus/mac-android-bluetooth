@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.2.7",
+                        "MacBLE v0.2.8",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -732,7 +732,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     Text(
-                        "ON이면 포그라운드 서비스로 화면이 꺼져도 유지됩니다. Slack 앱에서 Socket Mode를 켜고 App-Level Token(connections:write)을 만든 뒤, 봇을 채널에 초대하세요. 우리 봇(claude-bt)이 보낸 메시지도 입력되고, 방금 입력한 글이 되돌아온 에코는 무시합니다. `!log` → ⌃⌥E, `!cont` → ⌃⌥Z 단축키를 보냅니다.",
+                        "ON이면 포그라운드 서비스로 화면이 꺼져도 유지됩니다. Slack 앱에서 Socket Mode를 켜고 App-Level Token(connections:write)을 만든 뒤, 봇을 채널에 초대하세요. 우리 봇(claude-bt)이 보낸 메시지도 입력되고, 방금 입력한 글이 되돌아온 에코는 무시합니다. `!log` → ⌃⇧E, `!cont` → ⌃⌥Z 단축키를 보냅니다.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(6.dp))

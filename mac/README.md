@@ -5,20 +5,22 @@
 
 | 단축키 | 이름 | 하는 일 |
 |---|---|---|
-| **⌃⌥E** (`Ctrl+Option+E`) | Claude 로그 보내기 | 맥북에서 Claude Code의 **가장 최근 세션 로그**를 읽어 마지막 응답을 슬랙 `#claude-remote`로 보낸다. 터미널 전환 없음. |
+| **⌃⇧E** (`Ctrl+Shift+E`) | Claude 로그 보내기 | 맥북에서 Claude Code의 **가장 최근 세션 로그**를 읽어 마지막 응답을 슬랙 `#claude-remote`로 보낸다. 터미널 전환 없음. |
 | **⌃⌥Z** (`Ctrl+Option+Z`) | Claude 재개 | Terminal 새 창을 열어 직전 세션을 `claude --continue` 로 이어서 띄운다. |
+
+> **v0.2.8 부터 `!log` 단축키는 ⌃⇧E (`Ctrl+Shift+E`) 입니다.** v0.2.7 까지는 ⌃⌥E 였는데, 맥북에서 Termius 터미널 창에 포커스가 있을 때 ⌃⌥E 가 먹지 않았습니다. Shortcuts 단축어의 키보드 단축키를 ⌃⇧E 로 바꿔 바탕화면 포커스에서 동작을 확인했고, 앞으로는 맥 기본 Terminal 에서 Claude Code 를 쓰기로 해 **⌃⇧E 로 유지**합니다. 앱(MacBLE v0.2.8)도 `!log` 에 ⌃⇧E 를 보냅니다.
 
 ```
 [폰 슬랙 #claude-remote] ──► S7 MacBLE (BLE HID 키보드) ──► 맥북의 Claude Code 터미널
                                                                │
              ┌─────────────────────────────────────────────────┴──────────────┐
-             │ ⌃⌥E : send-claude-log.sh ─► ~/.claude/projects/**/*.jsonl 최신  │
+             │ ⌃⇧E : send-claude-log.sh ─► ~/.claude/projects/**/*.jsonl 최신  │
              │       ─► 마지막 어시스턴트 응답 4,000자 안팎 ─► Slack chat.postMessage │
              │ ⌃⌥Z : continue-claude.sh ─► Terminal 새 창에서 claude --continue    │
              └────────────────────────────────────────────────────────────────┘
 ```
 
-- 앱에서 Slack 메시지가 정확히 `!log` 이면 ⌃⌥E, `!cont` 이면 ⌃⌥Z 단축키를 발사합니다(MacBLE **v0.2.6** — `SlackCommands.kt`). 명령 텍스트는 타이핑하지 않으며, 현재 HID 모드(BLE/Classic)의 `sendShortcut` 으로 보냅니다.
+- 앱에서 Slack 메시지가 정확히 `!log` 이면 ⌃⇧E, `!cont` 이면 ⌃⌥Z 단축키를 발사합니다(MacBLE **v0.2.8** — `SlackCommands.kt`). ⌃⇧E 는 **v0.2.8** 부터입니다(v0.2.7 까지는 ⌃⌥E). 명령 텍스트는 타이핑하지 않으며, 현재 HID 모드(BLE/Classic)의 `sendShortcut` 으로 보냅니다.
 - `#claude-remote`(채널 ID `C0CVBMWSUKV`)는 이미 비공개 채널이고, 봇 `claude-bt`에 `chat:write` 권한이 있는 구성입니다.
 - 로그 메시지는 봇이 보내므로 `bot_id` 가 붙습니다. MacBLE **v0.2.6** 부터는 **우리 봇 메시지도 HID 로 입력**되며(`SlackMessageFilter.kt`), 맥북 Slack 창이 앞에 있을 때 그 글이 되돌아와 생기는 자기 에코 루프는 `SlackEchoGuard.kt`(6초 창)가 막습니다.
 
@@ -101,7 +103,7 @@ Shortcuts(단축어) 앱을 연 뒤:
       ```
       > `$HOME` 이 안 먹는 경우에는 절대경로로: `/bin/bash "/Users/<맥북사용자>/mac-android-bluetooth/mac/send-claude-log.sh"`
    4. `Input From` 등 다른 칸은 그대로 둡니다(입력 없음). Shell 칸도 기본값 그대로면 됩니다(스크립트가 `/bin/bash` 로 실행됨).
-   5. 오른쪽 위 **`ⓘ`(Shortcut Details)** → **`Add Keyboard Shortcut`** → 키보드로 **⌃⌥E** (`Ctrl`+`Option`+`E`) 를 누릅니다. 칸에 `⌃⌥E` 가 찍히면 완료.
+   5. 오른쪽 위 **`ⓘ`(Shortcut Details)** → **`Add Keyboard Shortcut`** → 키보드로 **⌃⇧E** (`Ctrl`+`Shift`+`E`) 를 누릅니다. 칸에 `⌃⇧E` 가 찍히면 완료.
 
 2. **`Claude 재개` 단축어**
    1. **`+`** 로 새 단축어 → 이름 `Claude 재개`.
@@ -111,13 +113,13 @@ Shortcuts(단축어) 앱을 연 뒤:
       ```
    3. **`ⓘ`** → **`Add Keyboard Shortcut`** → **⌃⌥Z** (`Ctrl`+`Option`+`Z`) 를 누릅니다.
 
-3. Shortcuts 목록에서 두 단축어 옆에 각각 `⌃⌥E`, `⌃⌥Z` 가 보이면 끝입니다.
+3. Shortcuts 목록에서 두 단축어 옆에 각각 `⌃⇧E`, `⌃⌥Z` 가 보이면 끝입니다.
 
 > Shortcuts의 Run Shell Script 는 로그인 셸이 아니라 PATH 가 짧은 환경에서 돌기 때문에, 스크립트들이 `$HOME`·절대경로와 흔한 `claude` 설치 경로(`~/.local/bin`, `~/.npm-global/bin`, `/opt/homebrew/bin`, `/usr/local/bin`)를 직접 잡도록 되어 있습니다.
 
 ## 두 단축키가 실제로 하는 일
 
-### ⌃⌥E — `send-claude-log.sh`
+### ⌃⇧E — `send-claude-log.sh`
 
 1. **로그 선택** — `~/.claude/projects` 아래(하위 폴더 포함)에서 **가장 최근에 수정된 `.jsonl`** 을 고릅니다. `…/subagents/agent-*.jsonl` 같은 서브에이전트 파일은 제외하고, 그것밖에 없을 때만 씁니다. (`CLAUDE_CONFIG_DIR` 을 쓰면 그 아래 `projects`.) 인자로 파일 하나를 지정할 수도 있습니다: `send-claude-log.sh --file <path.jsonl>`.
 2. **응답 추출** — 파일 끝에서부터 거꾸로 훑어 `type == "assistant"` 줄의 `message.content` 블록 중 **마지막 비어 있지 않은 `"text"` 블록**을 뽑습니다. 최신 줄이 `tool_use`/`thinking` 이거나 `isSidechain: true` 이면 건너뛰고, 깨진 JSON 줄도 무시합니다. 파일 끝 512KB만 먼저 보고, 없으면 전체를 다시 봅니다.
@@ -162,14 +164,14 @@ bash mac/continue-claude.sh --print
 bash mac/continue-claude.sh
 ```
 
-그다음 맥북 아무 창에서나 **⌃⌥E** → 슬랙 `#claude-remote`에 `[claude log] …` 메시지가 뜨는지,
+그다음 맥북 아무 창에서나 **⌃⇧E** → 슬랙 `#claude-remote`에 `[claude log] …` 메시지가 뜨는지,
 **⌃⌥Z** → Terminal 새 창에 Claude가 뜨는지 확인하면 됩니다.
 
 ## 문제해결
 
 | 증상 | 원인 / 해결 |
 |---|---|
-| ⌃⌥E 를 눌러도 아무 일도 없음 | Shortcuts 앱을 한 번 열어 단축어·키 조합이 보이는지 확인. `Settings → Advanced → Allow Running Scripts` 가 켜져 있는지 확인. Shortcuts 앱에 키 조합이 두 개 다 보이면 앱을 백그라운드에 둔 채 다시 시도. 안 되면 아래 **skhd 대안**. |
+| ⌃⇧E 를 눌러도 아무 일도 없음 | Shortcuts 앱을 한 번 열어 단축어·키 조합이 보이는지 확인. `Settings → Advanced → Allow Running Scripts` 가 켜져 있는지 확인. Shortcuts 앱에 키 조합이 두 개 다 보이면 앱을 백그라운드에 둔 채 다시 시도. 안 되면 아래 **skhd 대안**. |
 | 알림: `Slack 토큰이 없습니다` | `~/.macble/slack.env` 에 `MACBLE_SLACK_TOKEN=xoxb-...` 한 줄이 있는지, 권한 600인지 확인. |
 | 알림: `토큰 형식이 아닙니다` | `xapp-…`(App-Level Token)이나 `xoxp-…` 가 아니라 **봇 토큰 `xoxb-…`** 인지 확인. |
 | Slack 오류 `not_in_channel` | 봇 `claude-bt`가 `#claude-remote`에 없음 → 슬랙 채널에서 `/invite @claude-bt`. |
@@ -185,7 +187,7 @@ bash mac/continue-claude.sh
 
 ```
 # >>> macble claude shortcuts >>>
-ctrl + alt - e : '/Users/<you>/mac-android-bluetooth/mac/send-claude-log.sh'
+ctrl + shift - e : '/Users/<you>/mac-android-bluetooth/mac/send-claude-log.sh'
 ctrl + alt - z : '/Users/<you>/mac-android-bluetooth/mac/continue-claude.sh'
 # <<< macble claude shortcuts <<<
 ```
@@ -216,14 +218,14 @@ brew services start skhd
 
 **macOS 실기기 미검증 항목** (맥북에서 첫 실행 때 확인 필요):
 
-- Shortcuts 앱의 `Run Shell Script` + `Add Keyboard Shortcut`(⌃⌥E / ⌃⌥Z) 실제 동작
+- Shortcuts 앱의 `Run Shell Script` + `Add Keyboard Shortcut`(⌃⇧E / ⌃⌥Z) 실제 동작
 - `osascript` → Terminal `do script`, macOS 자동화 권한 프롬프트
 - `shortcuts` CLI 는 서명·실행용으로만 쓰이며 이 구성에서는 호출하지 않음
 - `skhd` 설정 파일 실제 동작
 
-## 앱 쪽(다음 버전 예정)
+## 앱 쪽 (구현됨)
 
-이 폴더는 맥북 쪽만 다룹니다. MacBLE 앱에 다음이 추가되면 슬랙 한 줄로 끝까지 연결됩니다:
+이 폴더는 맥북 쪽만 다룹니다. MacBLE 앱(v0.2.6~v0.2.8)에서 슬랙 한 줄로 끝까지 연결됩니다:
 
-- `#claude-remote` 에 **`!log`** 메시지 → ⌃⌥E 단축키를 발사 (로그 전송)
-- **`!cont`** 메시지 → `claude --continue` 를 타이핑 + Enter (세션 재개)
+- `#claude-remote` 에 **`!log`** 메시지 → ⌃⇧E 단축키를 발사 (로그 전송, v0.2.8 에서 ⌃⌥E → ⌃⇧E)
+- **`!cont`** 메시지 → ⌃⌥Z 단축키를 발사 (`claude --continue` 재개)
