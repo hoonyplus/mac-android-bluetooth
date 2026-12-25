@@ -13,8 +13,8 @@ android {
         // BluetoothHidDevice 는 API 28(Android 9)부터. 대상 기기는 Galaxy S7 LineageOS 18.1 (Android 11).
         minSdk = 28
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.2.3"
     }
 
     buildTypes {

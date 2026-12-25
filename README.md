@@ -1,4 +1,4 @@
-# mac-android-bluetooth (MacBLE) v0.2.2
+# mac-android-bluetooth (MacBLE) v0.2.3
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **순정 블루투스 HID 키보드**로 만들어
 맥북에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
@@ -8,7 +8,20 @@
   맥북이 이를 평범한 블루투스 키보드처럼 페어링해 인식합니다.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
 
-## v0.2.2 변경 사항
+## v0.2.3 변경 사항
+
+- **긴급 크래시 수정 — `IllegalArgumentException: Profile not supported: 19`**:
+  연결이 끊긴 순간 `disconnectDiagnostics()` 가 `BluetoothManager.getConnectionState(device, BluetoothProfile.HID_DEVICE)` 를
+  호출했는데, Android 공개 API 의 `BluetoothManager.getConnectionState()` / `getConnectedDevices()` /
+  `getDevicesMatchingConnectionStates()` 는 **GATT(7) / GATT_SERVER(8) 만 지원**합니다. `HID_DEVICE(19)` 를 넘기면
+  `IllegalArgumentException: Profile not supported: 19` 가 나고, 코드가 `SecurityException` 만 잡고 있어 앱이 즉시 죽었습니다.
+  - 이제 HID 연결 상태는 **`BluetoothHidDevice` 프록시의 `proxy.getConnectionState(device)`** 로 읽고,
+    `SecurityException` / `IllegalArgumentException` / `Exception` 을 모두 잡아 상태를 `?` 로 남깁니다(진단 로그의 `hidProfileState=`).
+  - 저장소 전체에서 `BluetoothManager` 의 `getConnectionState` / `getConnectedDevices` / `getDevicesMatchingConnectionStates` 호출은 이 한 곳뿐이었고, 모두 제거했습니다.
+- **수동 전송 단축키 버튼 줄바꿈 수정**: `Cmd+Space` 버튼이 `Cmd+Spac / e` 로 두 줄이 되던 것을 가로 패딩 축소 + `maxLines = 1`, `softWrap = false` 로 한 줄에 들어가게 했습니다.
+- **버전**: versionName `0.2.3` / versionCode `5`.
+
+## v0.2.2 변경 사항 (이전 버전)
 
 - **전역 크래시 캡처**: `Application.onCreate` 에서 `Thread.setDefaultUncaughtExceptionHandler` 를 설치합니다.
   잡지 못한 예외가 앱을 죽이면 **크래시 스택(전체 printStackTrace) + 그 시점까지의 로그 300줄 + 기본 상황(앱 버전·기기 모델·Android 버전·시간)** 을
@@ -57,8 +70,9 @@
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.2.2 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.2/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.2/macble-v0.2.2-debug.apk>)
+- **v0.2.3 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.3/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.3/macble-v0.2.3-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.3 파일이 내려옵니다.
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -217,8 +231,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.2.2
-git push origin v0.2.2
+git tag v0.2.3
+git push origin v0.2.3
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -231,7 +245,7 @@ git push origin v0.2.2
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.2.2` / versionCode `4`
+- versionName `0.2.3` / versionCode `5`
 
 ## 폴더 구조
 
@@ -257,6 +271,8 @@ s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Window
 
 ## 문제 해결
 
+- **v0.2.2 에서 연결이 끊길 때마다 `Profile not supported: 19` 크래시**: v0.2.3 에서 고쳤습니다(위 v0.2.3 변경 사항).
+  이제 해제 진단 줄의 `hidProfileState=` 는 HID 프록시에서 읽은 상태 값(`0`=해제됨, `2`=연결됨 등)을 남깁니다.
 - **앱이 "MacBLE이(가) 계속 중단됨" 으로 죽음**: 앱을 다시 열어 맨 위의 **「마지막 크래시 로그」** 카드를 펼치거나,
   PC 에서 `adb shell cat /sdcard/Download/macble-crash.txt` 로 스택과 직전 로그를 확인하세요.
   파일이 Download 에 없으면 앱 내부 저장소에 있습니다: `adb shell run-as com.hoonyplus.macble cat files/macble-crash.txt`.

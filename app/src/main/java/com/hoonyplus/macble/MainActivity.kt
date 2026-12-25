@@ -17,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -217,7 +218,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.2.2",
+                        "MacBLE v0.2.3",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -580,18 +581,21 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(
                             onClick = { manualShortcut("CMD+K") },
                             enabled = hidState.isConnected,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Cmd+K") }
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) { Text("Cmd+K", maxLines = 1, softWrap = false) }
                         OutlinedButton(
                             onClick = { manualShortcut("CMD+SPACE") },
                             enabled = hidState.isConnected,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Cmd+Space") }
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) { Text("Cmd+Space", maxLines = 1, softWrap = false) }
                         OutlinedButton(
                             onClick = { manualShortcut("CTRL+C") },
                             enabled = hidState.isConnected,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Ctrl+C") }
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) { Text("Ctrl+C", maxLines = 1, softWrap = false) }
                     }
                 }
             }

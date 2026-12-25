@@ -713,12 +713,7 @@ class HidKeyboardManager(
         } catch (_: SecurityException) {
             false
         }
-        val profileState = try {
-            (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
-                ?.getConnectionState(device, BluetoothProfile.HID_DEVICE)?.toString() ?: "?"
-        } catch (_: SecurityException) {
-            "?"
-        }
+        val profileState = hidProfileState(device)
         val heldMs = connectedAtMs.takeIf { it > 0L }?.let { SystemClock.elapsedRealtime() - it }
         val guess = when {
             bond == "NONE(10)" -> "본딩 해제됨 — 다시 페어링 필요"
@@ -728,6 +723,28 @@ class HidKeyboardManager(
         }
         return "해제 진단[$source]: $guess | bond=$bond, type=$type, adapterOn=$adapterOn, " +
             "hidProfileState=$profileState, 유지시간=${heldMs?.let { "${it}ms" } ?: "?"}"
+    }
+
+    /**
+     * HID 프로필의 현재 연결 상태를 [BluetoothHidDevice] 프록시에서 읽는다.
+     *
+     * v0.2.3: 예전에는 BluetoothManager.getConnectionState(device, BluetoothProfile.HID_DEVICE) 를 썼는데,
+     * BluetoothManager.getConnectionState() 는 공개 API 상 GATT(7)/GATT_SERVER(8) 만 지원하므로
+     * HID_DEVICE(19) 를 넘기면 IllegalArgumentException("Profile not supported: 19") 로 앱이 죽었다.
+     * 프록시(BluetoothHidDevice)의 getConnectionState(device) 를 쓰고, 예외는 모두 "?" 로 처리한다.
+     */
+    @SuppressLint("MissingPermission")
+    private fun hidProfileState(device: BluetoothDevice): String {
+        val p = proxy ?: return "?"
+        return try {
+            p.getConnectionState(device).toString()
+        } catch (_: SecurityException) {
+            "?"
+        } catch (_: IllegalArgumentException) {
+            "?"
+        } catch (_: Exception) {
+            "?"
+        }
     }
 
     @SuppressLint("MissingPermission")
