@@ -39,14 +39,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -144,6 +150,16 @@ class MainActivity : ComponentActivity() {
         val bondedDevices by container.hid.bondedDevices.collectAsState()
         val adapterNameMessage by container.hid.adapterNameMessage.collectAsState()
 
+        // 마지막 크래시 로그 파일(있으면 카드로 표시). IO 는 백그라운드 스레드에서.
+        var crashFile by remember { mutableStateOf<CrashFileStore.CrashFile?>(null) }
+        var crashExpanded by remember { mutableStateOf(false) }
+        val crashScope = rememberCoroutineScope()
+        LaunchedEffect(Unit) {
+            crashFile = withContext(Dispatchers.IO) {
+                CrashFileStore(applicationContext).read()
+            }
+        }
+
         LaunchedEffect(slackState.state) {
             if (slackState.state == SlackSocketManager.SlackState.STOPPED ||
                 slackState.state == SlackSocketManager.SlackState.ERROR
@@ -201,7 +217,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.2.1",
+                        "MacBLE v0.2.2",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -210,6 +226,73 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(10.dp))
+                }
+            }
+
+            // ── 마지막 크래시 로그 (파일이 있을 때만) ─────────────────
+            val crash = crashFile
+            if (crash != null) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xFFFFF3E0),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                "마지막 크래시 로그",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFB3261E)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "등록 일시: ${CrashReport.parseTime(crash.text) ?: "알 수 없음"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "원인: ${CrashReport.parseException(crash.text) ?: "알 수 없음"}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "파일: ${crash.path}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.Gray
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { crashExpanded = !crashExpanded },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(if (crashExpanded) "스택 접기" else "스택 펼치기") }
+                                OutlinedButton(
+                                    onClick = {
+                                        crashScope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                CrashFileStore(applicationContext).clear()
+                                            }
+                                            crashFile = null
+                                            crashExpanded = false
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("지우기") }
+                            }
+                            if (crashExpanded) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    crash.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
 

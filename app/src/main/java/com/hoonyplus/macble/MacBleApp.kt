@@ -2,6 +2,7 @@ package com.hoonyplus.macble
 
 import android.app.Application
 import android.content.Context
+import java.io.File
 
 class MacBleApp : Application() {
     lateinit var container: AppContainer
@@ -10,6 +11,8 @@ class MacBleApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // 잡지 못한 예외가 앱을 죽일 때 스택 + 최근 로그를 파일로 남긴다.
+        CrashHandler.install(this, container.logs)
     }
 }
 
@@ -18,8 +21,11 @@ class MacBleApp : Application() {
  * HID 키보드 등록과 Slack Socket Mode 연결을 유지한다.
  */
 class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
     val prefs = AppPrefs(context)
-    val logs = LogStore()
+
+    /** 화면 로그(최근 300줄). `filesDir/macble-log.txt` 에 비동기로 저장하고 앱 시작 시 복원한다. */
+    val logs = LogStore(LogFilePersistence(File(appContext.filesDir, "macble-log.txt")))
     val hid = HidKeyboardManager(context, logs) { prefs.loadBluetoothName() }
     val slack = SlackSocketManager(context, logs, prefs) { incoming ->
         // 자동 Enter 옵션은 메시지가 올 때의 저장값을 따른다.

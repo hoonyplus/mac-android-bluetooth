@@ -1,4 +1,4 @@
-# mac-android-bluetooth (MacBLE) v0.2.1
+# mac-android-bluetooth (MacBLE) v0.2.2
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **순정 블루투스 HID 키보드**로 만들어
 맥북에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
@@ -8,7 +8,38 @@
   맥북이 이를 평범한 블루투스 키보드처럼 페어링해 인식합니다.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
 
-## v0.2.1 변경 사항
+## v0.2.2 변경 사항
+
+- **전역 크래시 캡처**: `Application.onCreate` 에서 `Thread.setDefaultUncaughtExceptionHandler` 를 설치합니다.
+  잡지 못한 예외가 앱을 죽이면 **크래시 스택(전체 printStackTrace) + 그 시점까지의 로그 300줄 + 기본 상황(앱 버전·기기 모델·Android 버전·시간)** 을
+  `macble-crash.txt` 한 파일로 저장한 뒤 기존 핸들러를 호출합니다(앱이 죽는 동작은 그대로, 이전 핸들러도 그대로 호출).
+  - 저장 위치 1순위: **`/sdcard/Download/macble-crash.txt`** (Android 10+ 에서는 MediaStore.Downloads 로 권한 없이 저장).
+  - 권한이 없거나 실패하면 fallback: 앱 내부 `filesDir/macble-crash.txt` → `getExternalFilesDir(null)/macble-crash.txt`.
+  - 항상 최신 크래시 **1개 파일만** 유지(기존 파일을 지우고 새로 씀).
+- **앱 화면의 「마지막 크래시 로그」 카드**: 앱을 다시 열면 크래시 파일이 있을 때만 상단에 카드가 나타납니다.
+  등록 일시·예외 첫 줄(원인)·파일 경로를 보여 주고, **스택 펼치기/접기** 와 **지우기** 버튼이 있습니다.
+  크래시 파일이 없으면 카드는 숨겨집니다.
+- **로그 영속화**: 화면 로그(최근 300줄)를 `filesDir/macble-log.txt` 에 비동기·저빈도(≥500ms 병합)로 저장해,
+  앱을 재시작해도 직전 로그가 화면에 복원되고 크래시 리포트에도 마지막 로그가 실립니다.
+- **비밀값 가림**: 크래시 파일·로그 파일에 쓰기 전에 Slack 토큰 패턴(`xapp-…`, `xoxb-…`, `Bearer …`, `token=`/`password:`)을 `***` 로 가립니다
+  (앱은 원래도 로그에 토큰을 찍지 않는 방침을 그대로 유지).
+- **단위 테스트**: `CrashReportTest` — 크래시 리포트 생성·시간/예외 요약 파싱·토큰 가림·로그 줄 포맷/복원·300줄 유지.
+
+### 크래시 로그 확인 방법
+
+1. 앱이 "MacBLE이(가) 계속 중단됨" 으로 죽으면 앱을 다시 열고 화면 맨 위의 **「마지막 크래시 로그」** 카드에서
+   **스택 펼치기** 를 누릅니다. 확인 후 **지우기** 로 파일을 지울 수 있습니다.
+2. PC 에서 adb 로 직접 읽기:
+   ```bash
+   adb shell cat /sdcard/Download/macble-crash.txt
+   # Download 에 저장되지 않은 경우:
+   adb shell run-as com.hoonyplus.macble cat files/macble-crash.txt
+   adb shell run-as com.hoonyplus.macble ls files external_files
+   ```
+3. 직전 로그만 보려면: `adb shell cat /sdcard/Download/macble-crash.txt` 의 `===== recent log (last 300) =====` 아래 또는
+   `adb shell run-as com.hoonyplus.macble cat files/macble-log.txt`.
+
+## v0.2.1 변경 사항 (이전 버전)
 
 - **연결 버튼**: HID 등록이 끝나면 폰에 페어링(본딩)된 기기 목록이 나오고, 기기의 **연결** 을 누르면
   폰에서 `BluetoothHidDevice.connect(device)` 를 호출합니다(결과를 로그·상태에 표시). **연결 해제** 버튼도 추가.
@@ -26,8 +57,8 @@
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.2.1 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.1/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.1/macble-v0.2.1-debug.apk>)
+- **v0.2.2 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.2/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.2/macble-v0.2.2-debug.apk>)
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -186,8 +217,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.2.2
+git push origin v0.2.2
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -200,7 +231,7 @@ git push origin v0.2.1
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.2.1` / versionCode `3`
+- versionName `0.2.2` / versionCode `4`
 
 ## 폴더 구조
 
@@ -213,14 +244,23 @@ app/src/main/java/com/hoonyplus/macble/
   SlackSocketManager.kt    apps.connections.open + WebSocket + 이벤트 처리
   MacBleService.kt         Foreground Service (connectedDevice)
   AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름)
-  LogStore.kt              화면 로그 (최근 300줄)
+  LogStore.kt              화면 로그 (최근 300줄) + 파일 영속화(재시작 시 복원)
+  LogFilePersistence.kt    최근 로그 300줄을 filesDir/macble-log.txt 에 비동기·저빈도 저장
+  CrashReport.kt           크래시 리포트 텍스트 생성·파싱·비밀값 가림 (JVM 단위 테스트 대상)
+  CrashHandler.kt          전역 크래시 핸들러 + 크래시 파일 저장/조회/삭제 (Download/MediaStore/내부 저장소)
 app/src/test/java/com/hoonyplus/macble/HidKeyMapTest.kt  키 매핑 단위 테스트
+app/src/test/java/com/hoonyplus/macble/CrashReportTest.kt  크래시 리포트·로그 영속화 단위 테스트
 legacy/mac_server.py       (레거시) Android 8 BLE GATT 서버 — 지금은 불필요
 s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Windows)
 .github/workflows/build.yml
 ```
 
 ## 문제 해결
+
+- **앱이 "MacBLE이(가) 계속 중단됨" 으로 죽음**: 앱을 다시 열어 맨 위의 **「마지막 크래시 로그」** 카드를 펼치거나,
+  PC 에서 `adb shell cat /sdcard/Download/macble-crash.txt` 로 스택과 직전 로그를 확인하세요.
+  파일이 Download 에 없으면 앱 내부 저장소에 있습니다: `adb shell run-as com.hoonyplus.macble cat files/macble-crash.txt`.
+  카드는 크래시 파일이 있을 때만 보이며 **지우기** 로 지울 수 있습니다.
 
 - **맥북에서 "연결"을 눌렀더니 잠깐 `연결됨`/`연결 중` 이 보였다가 바로 `연결 안 됨` 으로 돌아감**:
   맥북(호스트)이 건 연결을 폰이 받는 이벤트(`onConnectionStateChanged`)는 도달하지만 몇 초 안에 해제되는 경우입니다.
