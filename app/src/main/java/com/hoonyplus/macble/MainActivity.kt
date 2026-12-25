@@ -1,19 +1,15 @@
 package com.hoonyplus.macble
 
 import android.Manifest
-import android.content.Context
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,130 +17,84 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-data class DeviceItem(val name: String, val address: String, val rssi: Int)
-
-data class LogItem(val time: String, val from: String, val text: String)
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var ble: BleManager
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var container: AppContainer
 
-    private val devices = mutableStateListOf<DeviceItem>()
-    private val logs = mutableStateListOf<LogItem>()
-
-    private var scanStatus by mutableStateOf("대기 중")
-    private var isScanning by mutableStateOf(false)
-    private var connState by mutableStateOf(BleManager.ConnState.DISCONNECTED)
-    private var connDetail by mutableStateOf("")
-    private var connectedName by mutableStateOf("")
-    private var statusLine by mutableStateOf("")
     private var inputText by mutableStateOf("")
-    private var pendingConnectAddress: String? = null
+    private var appToken by mutableStateOf("")
+    private var botToken by mutableStateOf("")
+    private var channelId by mutableStateOf("")
+    private var autoEnter by mutableStateOf(true)
+    private var slackEnabled by mutableStateOf(false)
 
-    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    private var pendingAction: PendingAction? = null
+
+    private enum class PendingAction { START_HID, DISCOVERABLE, START_SLACK }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         val denied = result.filterValues { !it }.keys.toList()
+        val action = pendingAction
+        pendingAction = null
         if (denied.isNotEmpty()) {
-            statusLine = "권한이 거부되었습니다: ${denied.joinToString()}"
-            pendingConnectAddress = null
+            container.logs.add("권한", "거부됨: ${denied.joinToString()}")
+            slackEnabled = false
             return@registerForActivityResult
         }
-        statusLine = "권한 승인됨"
-        val pending = pendingConnectAddress
-        pendingConnectAddress = null
-        if (pending != null) {
-            startConnection(pending)
+        when (action) {
+            PendingAction.START_HID -> performStartHid()
+            PendingAction.DISCOVERABLE -> launchDiscoverable()
+            PendingAction.START_SLACK -> performStartSlack()
+            null -> {
+            }
+        }
+    }
+
+    private val discoverableLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode > 0) {
+            container.logs.add("HID", "폰이 검색 가능 상태가 되었습니다 (약 ${result.resultCode}초)")
         } else {
-            startScanNow()
+            container.logs.add("HID", "검색 가능 모드가 취소되었습니다")
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
-            statusLine = "이 기기는 BLE(Bluetooth Low Energy)를 지원하지 않습니다"
-        }
-
-        ble = BleManager(this, object : BleManager.Listener {
-            override fun onScanStateChanged(scanning: Boolean, error: String?) {
-                mainHandler.post {
-                    isScanning = scanning
-                    scanStatus = when {
-                        error != null -> error
-                        scanning -> "스캔 중... (MacBLE 를 찾는 중)"
-                        else -> "스캔 중지됨"
-                    }
-                    if (error != null) statusLine = error
-                }
-            }
-
-            override fun onDeviceFound(name: String, address: String, rssi: Int) {
-                mainHandler.post {
-                    val item = DeviceItem(name, address, rssi)
-                    val idx = devices.indexOfFirst { it.address == address }
-                    if (idx >= 0) devices[idx] = item else devices.add(item)
-                }
-            }
-
-            override fun onConnectionStateChanged(state: BleManager.ConnState, detail: String) {
-                mainHandler.post {
-                    connState = state
-                    connDetail = detail
-                    if (state == BleManager.ConnState.DISCONNECTED) {
-                        connectedName = ""
-                        if (detail.isNotEmpty()) statusLine = "연결 해제: $detail"
-                    }
-                }
-            }
-
-            override fun onMessageReceived(text: String) {
-                mainHandler.post {
-                    logs.add(LogItem(timeFormat.format(Date()), "맥", text))
-                }
-            }
-
-            override fun onLog(message: String) {
-                mainHandler.post {
-                    statusLine = message
-                    logs.add(LogItem(timeFormat.format(Date()), "시스템", message))
-                }
-            }
-        })
+        container = (application as MacBleApp).container
+        val cfg = container.prefs.loadSlack()
+        appToken = cfg.appToken
+        botToken = cfg.botToken
+        channelId = cfg.channelId
+        autoEnter = cfg.autoEnter
 
         setContent {
             MaterialTheme {
@@ -160,133 +110,315 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun MainScreen() {
-        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            Text("MacBLE", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("맥북과 블루투스(BLE)로 메시지 주고받기", style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(8.dp))
-            Text("스캔: $scanStatus", style = MaterialTheme.typography.bodyMedium)
+        val hidState by container.hid.state.collectAsState()
+        val slackState by container.slack.state.collectAsState()
+        val logs by container.logs.logs.collectAsState()
 
-            val connText = when (connState) {
-                BleManager.ConnState.DISCONNECTED -> "연결 안 됨"
-                BleManager.ConnState.CONNECTING -> "연결 중... ($connectedName)"
-                BleManager.ConnState.CONNECTED ->
-                    "연결됨: $connectedName" + if (connDetail.isNotEmpty()) " — $connDetail" else ""
-                BleManager.ConnState.READY -> "연결됨: $connectedName — 메시지 준비 완료"
-            }
-            Text(
-                "상태: $connText",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (statusLine.isNotEmpty()) {
-                Text(statusLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (isScanning) {
-                    OutlinedButton(onClick = { ble.stopScan() }) { Text("스캔 중지") }
-                } else {
-                    Button(onClick = { startScanWithPermission() }) { Text("스캔 시작") }
-                }
-                if (connState != BleManager.ConnState.DISCONNECTED) {
-                    OutlinedButton(onClick = { ble.disconnect() }) { Text("연결 해제") }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Text("발견된 기기 (${devices.size}) — 누르면 연결", style = MaterialTheme.typography.labelLarge)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 140.dp)
-                    .verticalScroll(rememberScrollState())
+        LaunchedEffect(slackState.state) {
+            if (slackState.state == SlackSocketManager.SlackState.STOPPED ||
+                slackState.state == SlackSocketManager.SlackState.ERROR
             ) {
-                if (devices.isEmpty()) {
+                slackEnabled = false
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
+        ) {
+            item {
+                Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "아직 발견된 기기가 없습니다. 맥에서 mac_server.py 를 실행한 뒤 스캔하세요.",
+                        "MacBLE v0.2.0",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "순정 블루투스 HID 키보드 + Slack Socket Mode",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+
+            // ── 연결 상태 ────────────────────────────────────────────
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            "연결 상태",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "HID 등록: ${hidStateLabel(hidState.state)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "연결된 MacBook: ${hidState.deviceName ?: "없음"}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text("안내: ${hidState.message}", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Slack Socket Mode: ${slackStateLabel(slackState.state)} — ${slackState.detail}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // ── HID 시작/중지 + 페어링 안내 ──────────────────────────
+            item {
+                Column(modifier = Modifier.padding(top = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hidState.state == HidState.STOPPED || hidState.state == HidState.ERROR) {
+                            Button(
+                                onClick = { startHid() },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("HID 시작") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { stopHid() },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("HID 중지") }
+                        }
+                        OutlinedButton(
+                            onClick = { requestDiscoverable() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("폰 검색 가능하게") }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "페어링: 1) HID 시작 → 2) 폰 검색 가능하게 → 3) MacBook 시스템 설정 > Bluetooth에서 이 폰(예: Galaxy S7)을 선택해 연결. 상태가 '연결됨'이 되면 맥북에 키가 입력됩니다.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                devices.forEach { d ->
+            }
+
+            // ── 수동 전송 테스트 ─────────────────────────────────────
+            item {
+                Column(modifier = Modifier.padding(top = 14.dp)) {
+                    Text(
+                        "수동 전송 테스트",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "맥북 입력 소스를 영문(ABC)으로 둔 상태에서 영문·숫자·기호가 전송됩니다. 한글 등은 건너뜁니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFB26A00)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("보낼 텍스트") }
+                    )
+                    Spacer(Modifier.height(6.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { connectTo(d) }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Button(
+                            onClick = { manualSend(false) },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Send") }
+                        Button(
+                            onClick = { manualSend(true) },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Send + Enter") }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { manualKey(HidKeyMap.KEY_ENTER, "Enter") },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Enter") }
+                        OutlinedButton(
+                            onClick = { manualKey(HidKeyMap.KEY_BACKSPACE, "Backspace") },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Backspace") }
+                        OutlinedButton(
+                            onClick = { manualKey(HidKeyMap.KEY_ESC, "Esc") },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Esc") }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { manualShortcut("CMD+K") },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Cmd+K") }
+                        OutlinedButton(
+                            onClick = { manualShortcut("CMD+SPACE") },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Cmd+Space") }
+                        OutlinedButton(
+                            onClick = { manualShortcut("CTRL+C") },
+                            enabled = hidState.isConnected,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Ctrl+C") }
+                    }
+                }
+            }
+
+            // ── Slack Socket Mode ────────────────────────────────────
+            item {
+                Column(modifier = Modifier.padding(top = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            d.name,
+                            "Slack Socket Mode 수신",
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            "${d.address}  RSSI ${d.rssi}",
-                            style = MaterialTheme.typography.bodySmall
+                        Switch(
+                            checked = slackEnabled,
+                            onCheckedChange = { on -> toggleSlack(on) }
                         )
                     }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("보낼 메시지") },
-                    singleLine = true
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = { sendMessage() },
-                    enabled = connState == BleManager.ConnState.READY
-                ) {
-                    Text("보내기")
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Text("메시지 기록", style = MaterialTheme.typography.labelLarge)
-            val listState = rememberLazyListState()
-            LaunchedEffect(logs.size) {
-                if (logs.isNotEmpty()) listState.animateScrollToItem(logs.size - 1)
-            }
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp),
-                state = listState
-            ) {
-                items(logs) { item ->
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        Text(
-                            "[${item.time}] ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
-                        )
-                        Text(
-                            "${item.from}: ",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = when (item.from) {
-                                "나" -> Color(0xFF1E64C8)
-                                "맥" -> Color(0xFF1B8A3A)
-                                else -> Color.Gray
+                    Text(
+                        "ON이면 포그라운드 서비스로 화면이 꺼져도 유지됩니다. Slack 앱에서 Socket Mode를 켜고 App-Level Token(connections:write)을 만든 뒤, 봇을 채널에 초대하세요.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = appToken,
+                        onValueChange = {
+                            appToken = it
+                            saveSlackPrefs()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("App-Level Token (xapp-...)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = botToken,
+                        onValueChange = {
+                            botToken = it
+                            saveSlackPrefs()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Bot Token (xoxb-..., 저장만 함)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = channelId,
+                        onValueChange = {
+                            channelId = it
+                            saveSlackPrefs()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Channel ID (C...)") },
+                        singleLine = true
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = autoEnter,
+                            onCheckedChange = {
+                                autoEnter = it
+                                saveSlackPrefs()
                             }
                         )
-                        Text(item.text, style = MaterialTheme.typography.bodyMedium)
+                        Text("수신 메시지 입력 후 자동 Enter", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
+
+            // ── 로그 ────────────────────────────────────────────────
+            item {
+                Text(
+                    "로그 (${logs.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)
+                )
+            }
+            if (logs.isEmpty()) {
+                item {
+                    Text("아직 기록이 없습니다.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            items(logs, key = { it.id }) { entry ->
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                    Text("[${entry.time}] ", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                    Text(
+                        "${entry.source}: ",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = sourceColor(entry.source)
+                    )
+                    Text(entry.text, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
         }
     }
 
+    private fun hidStateLabel(state: HidState): String = when (state) {
+        HidState.STOPPED -> "중지됨"
+        HidState.WAITING_PROXY -> "준비 중..."
+        HidState.REGISTERING -> "등록 중..."
+        HidState.WAITING_PAIRING -> "등록됨 — 연결 대기"
+        HidState.CONNECTED -> "등록됨 — 연결됨"
+        HidState.ERROR -> "오류"
+    }
+
+    private fun slackStateLabel(state: SlackSocketManager.SlackState): String = when (state) {
+        SlackSocketManager.SlackState.STOPPED -> "꺼짐"
+        SlackSocketManager.SlackState.CONNECTING -> "연결 중..."
+        SlackSocketManager.SlackState.CONNECTED -> "연결됨"
+        SlackSocketManager.SlackState.RECONNECTING -> "재연결 중..."
+        SlackSocketManager.SlackState.ERROR -> "오류"
+    }
+
+    private fun sourceColor(source: String): Color = when (source) {
+        "HID" -> Color(0xFF1E64C8)
+        "Slack" -> Color(0xFF1B8A3A)
+        "수동" -> Color(0xFF7B3FA0)
+        else -> Color.Gray
+    }
+
+    // ── 권한 ────────────────────────────────────────────────────────
+
     private fun requiredPermissions(): Array<String> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val list = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            list.add(Manifest.permission.BLUETOOTH_CONNECT)
+            list.add(Manifest.permission.BLUETOOTH_SCAN)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return list.toTypedArray()
     }
 
     private fun missingPermissions(): List<String> =
@@ -294,77 +426,128 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
 
-    private fun startScanWithPermission() {
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
-            statusLine = "이 기기는 BLE(Bluetooth Low Energy)를 지원하지 않습니다"
-            return
-        }
+    private fun requestThen(action: PendingAction): Boolean {
         val missing = missingPermissions()
-        if (missing.isNotEmpty()) {
-            pendingConnectAddress = null
-            permissionLauncher.launch(missing.toTypedArray())
+        if (missing.isEmpty()) return true
+        pendingAction = action
+        permissionLauncher.launch(missing.toTypedArray())
+        return false
+    }
+
+    // ── HID ────────────────────────────────────────────────────────
+
+    private fun startHid() {
+        if (!requestThen(PendingAction.START_HID)) return
+        performStartHid()
+    }
+
+    private fun performStartHid() {
+        if (!container.hid.isBluetoothEnabled()) {
+            container.logs.add("HID", "블루투스가 꺼져 있어 블루투스 설정을 엽니다")
+            try {
+                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            } catch (_: Exception) {
+            }
             return
         }
-        // Android 11 이하는 위치 서비스가 켜져 있어야 BLE 스캔 결과가 들어온다.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            val locationOn = try {
-                lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
-                    lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
-            } catch (_: Exception) {
-                true
-            }
-            if (!locationOn) {
-                statusLine = "위치 서비스(GPS)를 켜야 블루투스 스캔이 됩니다. 설정 화면을 열었습니다."
-                try {
-                    startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                } catch (_: Exception) {
-                }
+        container.hid.start()
+        if (container.hid.state.value.state != HidState.ERROR) {
+            MacBleService.start(this)
+        }
+    }
+
+    private fun stopHid() {
+        container.hid.stop()
+        if (!container.slack.isRunning) {
+            MacBleService.stop(this)
+        }
+    }
+
+    private fun requestDiscoverable() {
+        if (!requestThen(PendingAction.DISCOVERABLE)) return
+        launchDiscoverable()
+    }
+
+    private fun launchDiscoverable() {
+        try {
+            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+            discoverableLauncher.launch(intent)
+        } catch (e: Exception) {
+            container.logs.add("HID", "검색 가능 모드를 열지 못했습니다: ${e.message}")
+        }
+    }
+
+    // ── 수동 전송 ───────────────────────────────────────────────────
+
+    private fun manualSend(enterAfter: Boolean) {
+        if (inputText.isEmpty() && !enterAfter) {
+            container.logs.add("수동", "보낼 텍스트가 비어 있습니다")
+            return
+        }
+        if (!container.hid.state.value.isConnected) {
+            container.logs.add("수동", "MacBook이 연결되지 않았습니다")
+            return
+        }
+        container.hid.sendText(inputText, enterAfter, "수동")
+    }
+
+    private fun manualKey(keyCode: Int, label: String) {
+        if (!container.hid.state.value.isConnected) {
+            container.logs.add("수동", "MacBook이 연결되지 않았습니다")
+            return
+        }
+        container.hid.sendSpecial(keyCode, label, HidModifier.NONE, "수동")
+    }
+
+    private fun manualShortcut(spec: String) {
+        if (!container.hid.state.value.isConnected) {
+            container.logs.add("수동", "MacBook이 연결되지 않았습니다")
+            return
+        }
+        container.hid.sendShortcut(spec, "수동")
+    }
+
+    // ── Slack Socket Mode ──────────────────────────────────────────
+
+    private fun toggleSlack(on: Boolean) {
+        if (on) {
+            saveSlackPrefs()
+            if (!requestThen(PendingAction.START_SLACK)) {
+                slackEnabled = true
                 return
             }
+            performStartSlack()
+        } else {
+            container.slack.stop()
+            slackEnabled = false
+            if (container.hid.state.value.state == HidState.STOPPED ||
+                container.hid.state.value.state == HidState.ERROR
+            ) {
+                MacBleService.stop(this)
+            }
         }
-        devices.clear()
-        startScanNow()
     }
 
-    private fun startScanNow() {
-        if (!isScanning) {
-            ble.startScan()
+    private fun performStartSlack() {
+        saveSlackPrefs()
+        val ok = container.slack.start()
+        if (ok) {
+            slackEnabled = true
+            MacBleService.start(this)
+        } else {
+            slackEnabled = false
         }
     }
 
-    private fun connectTo(device: DeviceItem) {
-        val missing = missingPermissions()
-        if (missing.isNotEmpty()) {
-            pendingConnectAddress = device.address
-            permissionLauncher.launch(missing.toTypedArray())
-            return
-        }
-        startConnection(device.address)
-    }
-
-    private fun startConnection(address: String) {
-        ble.stopScan()
-        connectedName = devices.firstOrNull { it.address == address }?.name ?: address
-        ble.connect(address)
-    }
-
-    private fun sendMessage() {
-        val text = inputText.trim()
-        if (text.isEmpty()) return
-        if (connState != BleManager.ConnState.READY) {
-            statusLine = "연결이 준비되지 않았습니다"
-            return
-        }
-        ble.sendMessage(text)
-        logs.add(LogItem(timeFormat.format(Date()), "나", text))
-        inputText = ""
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        if (::ble.isInitialized) {
-            ble.close()
-        }
+    private fun saveSlackPrefs() {
+        container.prefs.saveSlack(
+            AppPrefs.SlackConfig(
+                appToken = appToken.trim(),
+                botToken = botToken.trim(),
+                channelId = channelId.trim(),
+                autoEnter = autoEnter
+            )
+        )
     }
 }

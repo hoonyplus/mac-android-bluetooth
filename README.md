@@ -1,126 +1,158 @@
-# mac-android-bluetooth (MacBLE)
+# mac-android-bluetooth (MacBLE) v0.2.0
 
-2016년쯤 쓰던 오래된 안드로이드 폰과 맥북을 **Bluetooth Low Energy(BLE)** 로 연결해
-텍스트 메시지를 주고받는 테스트 앱입니다.
+안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **순정 블루투스 HID 키보드**로 만들어
+맥북에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
-- **안드로이드 앱** (Kotlin, Jetpack Compose): BLE **중앙(Central)** 역할.
-  서비스 UUID 로 기기를 스캔 → 목록에서 선택해 연결 → 메시지 보내기 / 받은 메시지 표시.
-- **맥북 서버** (`mac_server.py`, Python): BLE **주변기기(Peripheral)** 역할.
-  같은 서비스 UUID 로 광고하고, 폰이 보낸 메시지를 터미널에 출력한 뒤 같은 내용을 알림(notify)으로 되돌려 줍니다(에코 서버).
-
-> 맥북이 회사 컴퓨터라 USB 로 폰을 연결할 수 없어서, APK 는 GitHub Actions 가 빌드해
-> **GitHub Release 자산**으로 올립니다. 폰 브라우저에서 아래 링크로 바로 내려받아 설치합니다.
+- **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
+- 폰의 `BluetoothHidDevice`(API 28+)로 USB HID 부트 키보드를 등록하면,
+  맥북이 이를 평범한 블루투스 키보드처럼 페어링해 인식합니다.
+- Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
 
 ## APK 다운로드 (폰 브라우저에서 열기)
 
-- **v0.1.0 debug APK**:
-  <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.1.0/macble-v0.1.0-debug.apk>
+- **v0.2.0 debug APK**:
+  <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
+- v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
 ### 폰에 설치하기
 
 1. 안드로이드 폰의 브라우저(Chrome 등)에서 위 APK 링크를 엽니다.
-   (같은 Wi-Fi 가 아니어도 LTE/5G 로 다운로드됩니다.)
-2. 내려받은 `macble-v0.1.0-debug.apk` 를 누릅니다.
-3. "출처를 알 수 없는 앱 설치" 또는 "이 출처의 앱 설치 허용" 안내가 나오면
-   **브라우저(또는 파일 관리자)** 에게 설치 허용을 켜 줍니다.
-   (Play 프로텍트가 "알 수 없는 앱" 경고를 띄우면 "무시하고 설치"/"설치" 선택)
-4. 설치 후 앱 서랍에서 **MacBLE** 을 엽니다.
+2. 내려받은 `macble-v0.2.0-debug.apk` 를 누릅니다.
+3. "출처를 알 수 없는 앱 설치" 안내가 나오면 브라우저에게 설치 권한을 허용합니다.
+   (Play 프로텍트 경고가 뜨면 "설치" 선택)
+4. 앱 서랍에서 **MacBLE** 을 엽니다.
 
-## 사용 순서 (3단계)
+## 사용 순서
 
-1. **맥북**: 터미널에서 `python3 mac_server.py` 를 실행해 광고를 시작합니다.
-2. **폰**: MacBLE 앱에서 **스캔 시작** → 목록에 뜬 `MacBLE` (RSSI 표시)을 누르면 연결됩니다.
-3. **폰**: 상태가 "메시지 준비 완료"가 되면 메시지를 입력해 **보내기** —
-   맥 터미널에 출력되고, 같은 내용이 앱의 "맥" 메시지로 되돌아옵니다.
+### 1) HID 키보드 시작 → 맥북 페어링
 
-## 맥북 쪽 준비 (macOS)
+1. 폰에서 MacBLE 앱을 열고 **HID 시작** 을 누릅니다.
+   - 상태가 `등록됨 — 연결 대기` 가 되면 폰이 블루투스 HID 키보드로 등록된 것입니다.
+2. **폰 검색 가능하게** 를 누릅니다(300초 동안 폰이 검색됩니다).
+3. 맥북: **시스템 설정 → Bluetooth** 에서 이 폰(예: `Galaxy S7`, LineageOS 기기 이름)을 선택해 연결합니다.
+   - 처음 한 번은 폰 화면에 페어링 요청 창이 뜰 수 있습니다 → 허용/페어링.
+   - 앱 상태가 `HID 등록: 등록됨 — 연결됨`, `연결된 MacBook: <기기명>` 이 되면 준비 완료입니다.
+4. 맥북에서 텍스트 편집기를 열어 두고 앱의 **수동 전송 테스트** 로 확인합니다.
+   - 텍스트 입력 + **Send** / **Send + Enter**
+   - **Enter** / **Backspace** / **Esc**
+   - 단축키 테스트: **Cmd+K**, **Cmd+Space**, **Ctrl+C**
 
-```bash
-pip install bless
-# 또는
-pip3 install -r requirements.txt
+> **한글 주의**: USB HID 키보드는 하드웨어 키 위치(US 배열 스캔코드)만 보냅니다.
+> 맥북 입력 소스를 **영문(ABC)** 으로 둔 상태에서 영문·숫자·기호·명령어가 전송됩니다.
+> 한글 등 US 배열에 없는 문자는 전송하지 않고 로그에 건너뛴 개수를 표시합니다.
+> (두벌식 매핑은 `HidKeyMap.kt` 에 별도로 추가할 수 있게 분리해 두었습니다.)
 
-python3 mac_server.py
-```
+### 2) Slack Socket Mode 수신 (선택)
 
-- `bleak` 은 GATT **클라이언트** 전용 라이브러리라 peripheral(광고·GATT 서버) 모드가 없습니다.
-  그래서 맥북 쪽 peripheral 은 **bless**(`pip install bless`)로 구현했습니다.
-  bless 가 bleak 을 함께 설치합니다.
-- **macOS 블루투스 권한**: 처음 실행 때 터미널에 블루투스 접근 권한을 물으면 **허용**합니다.
-  물어보지 않고 광고가 안 되면
-  `시스템 설정 → 개인정보 보호 및 보안 → Bluetooth` 에서 사용하는 터미널(iTerm, Terminal 등)을 켜 줍니다.
-- 종료는 `Ctrl+C`.
-- 광고 이름은 `MacBLE` 입니다(안드로이드 폰이 이름으로도 찾을 수 있게 짧게 정했습니다).
+Slack 앱 설정이 필요합니다.
 
-## 통신 규격 (고정 UUID)
+1. Slack API 사이트(<https://api.slack.com/apps>)에서 앱을 만들고:
+   - **Socket Mode** ON
+   - **App-Level Token** 생성 (스코프 `connections:write`) → `xapp-…`
+   - **OAuth & Permissions** 에서 Bot Token 확인 → `xoxb-…`, 봇을 메시지를 받을 채널에 초대
+   - 채널 ID 확인 (`C…`, 채널 정보/URL 에서 확인)
+2. MacBLE 앱의 **Slack Socket Mode 수신** 영역에
+   - `App-Level Token (xapp-...)`
+   - `Bot Token (xoxb-..., 저장만 함)` — 저장만 하며 수신에는 App-Level Token 만 사용합니다
+   - `Channel ID (C...)`
+   - `수신 메시지 입력 후 자동 Enter` 체크박스
+   를 입력하고 오른쪽 스위치를 **ON** 합니다.
+3. 연결되면 상태가 `Slack Socket Mode: 연결됨` 이 되고, 해당 채널에 (봇이 아닌 사람이) 새로 보낸 메시지가
+   MacBook 에 HID 키보드로 자동 입력됩니다(+ 자동 Enter 옵션).
+   - `bot_id` 가 있거나 `subtype` 이 있는 메시지, 다른 채널 메시지는 무시합니다.
+   - 연결은 30초마다 `{"type":"ping"}` 을 보내 유지하고, 끊기면 새 WSS URL 로 자동 재연결합니다.
+   - 화면이 꺼져도 유지되도록 **Foreground Service**(`connectedDevice`)로 동작합니다.
+     Android 13+ 에서는 알림 권한(`POST_NOTIFICATIONS`)을 허용해야 상태 알림이 보입니다.
 
-| 항목 | UUID | 방향 |
-| --- | --- | --- |
-| 서비스 | `8F2D0001-6A4B-4C1E-9D3A-1B2C3D4E5F60` | 광고·검색 |
-| 쓰기 캐릭터리스틱 | `8F2D0002-6A4B-4C1E-9D3A-1B2C3D4E5F60` | 폰 → 맥 (UTF-8 텍스트) |
-| 알림 캐릭터리스틱 | `8F2D0003-6A4B-4C1E-9D3A-1B2C3D4E5F60` | 맥 → 폰 (notify, 같은 내용 에코) |
+토큰은 앱 내부 저장소(SharedPreferences, `allowBackup=false`)에만 저장하고 로그·화면·저장소에 남기지 않습니다.
 
-- 앱은 연결 후 MTU 247 을 요청하고, 메시지를 UTF-8 바이트로 바꿔 `MTU-3` 바이트씩 잘라 씁니다.
-  (오래된 폰의 기본 MTU 23 이어도 20바이트씩 순서대로 전송됩니다.)
-- 알림 구독(CCCD `00002902-...` 쓰기)이 끝나야 앱의 보내기 버튼이 활성화됩니다.
+## 구현 요약
 
-## 안드로이드 권한
+### HID 키보드 (`HidKeyboardManager.kt`, `HidKeyMap.kt`)
 
-- **Android 12 (API 31) 이상**: `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT` 를 런타임에 요청합니다.
-- **Android 11 (API 30) 이하**: `ACCESS_FINE_LOCATION` 을 런타임에 요청하고,
-  **위치 서비스(GPS)가 켜져 있어야** BLE 스캔 결과가 들어옵니다. 꺼져 있으면 앱이 설정 화면을 열어 줍니다.
-- BLE 를 지원하지 않는 기기에서는 안내 문구를 보여 줍니다.
+- `BluetoothProfile.HID_DEVICE` 프록시 획득 → `registerApp(sdp, …)` →
+  호스트 연결 콜백(`onConnectionStateChanged`) → `sendReport(device, 0, 8바이트)`
+- 표준 USB HID 부트 키보드 리포트 디스크립터 등록 (입력 8바이트: Modifier, Reserved, Key1~Key6, LED 출력 1바이트)
+- Subclass: `SUBCLASS1_KEYBOARD`, SDP 이름: `MacBLE Keyboard`
+- 키 전송: key down 보고서 → 24ms → key up(모두 0) 보고서 → 12ms + 키 간 8ms 간격 (맥북 키 유실 방지)
+- 매핑: US 배열 ASCII(영문 대/소문자, 숫자, 기호, 공백, Tab, Enter, Backspace, Esc),
+  단축키 파서(`CMD+K`, `CMD+SPACE`, `CTRL+C`, `CMD+SHIFT+Z`, `OPT+LEFT`, `F1`~`F12` 등)
+- 모든 키 입력은 하나의 Mutex 로 직렬화해 수동 입력과 Slack 입력이 섞이지 않습니다.
+
+### Slack Socket Mode (`SlackSocketManager.kt`)
+
+- `POST https://slack.com/api/apps.connections.open` (Bearer `xapp-…`) → `url`(wss://…)
+- OkHttp WebSocket 연결, 30초마다 `{"type":"ping"}` (프로토콜 ping 도 30초)
+- 수신한 모든 envelope 는 `{"envelope_id": "..."}` 로 즉시 ACK
+- `events_api` → `payload.event`: `type == "message"`, `channel == Channel ID`, `bot_id` 없음, `subtype` 없음, 비어 있지 않은 `text` 만 처리
+- `event_id` 중복 제거(최근 200건), `disconnect`·`pong.refresh_requested` 시 재연결
+- 지수 백오프(1→2→4→8→16→30초)로 재연결, 토큰 오류는 재시도하지 않고 오류 표시
+
+### 권한
+
+- Android 12 (API 31) 이상: `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` 런타임 요청
+- Android 13 (API 33) 이상: `POST_NOTIFICATIONS` 런타임 요청
+- Android 11 (API 30) 이하: `BLUETOOTH`, `BLUETOOTH_ADMIN` (설치 시 부여, 런타임 요청 없음)
+- `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `INTERNET`
 
 ## 빌드 (GitHub Actions)
 
 워크플로: `.github/workflows/build.yml`
 
-- `main` 에 push: debug APK 빌드 + 워크플로 artifact 업로드(릴리스는 만들지 않음).
-- `v*` 태그 push: 빌드 후 **GitHub Release** 를 만들고 `macble-<태그>-debug.apk` 를 자산으로 첨부.
-  (이미 있는 태그면 자산을 덮어씁니다.)
-- 수동 실행(`workflow_dispatch`)의 `release_tag` 입력값으로도 릴리스를 만들 수 있습니다.
+- `main` push: 단위 테스트 → debug APK 빌드 → 워크플로 artifact 업로드(릴리스 없음)
+- `v*` 태그 push: 빌드 후 **GitHub Release** 생성 + `macble-<태그>-debug.apk` 자산 첨부
+- 수동 실행(`workflow_dispatch`)의 `release_tag` 입력으로도 릴리스 생성 가능
 
 ```bash
-# 예: 새 버전 릴리스
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-로컬 빌드(Android SDK + JDK 17 필요):
+로컬 빌드(JDK 17 + Android SDK platform 34):
 
 ```bash
+./gradlew testDebugUnitTest
 ./gradlew assembleDebug
 # 결과: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- minSdk 21 (Android 5.0) / compileSdk·targetSdk 34
-- Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7 (wrapper 포함), Jetpack Compose
+- minSdk 28 (Android 9) / compileSdk·targetSdk 34
+- Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
 
 ## 폴더 구조
 
 ```
-app/                              안드로이드 앱 (Kotlin + Compose)
-  src/main/java/com/hoonyplus/macble/
-    BleConstants.kt               UUID 상수
-    BleManager.kt                 BLE 스캔·연결·쓰기·알림 처리
-    MainActivity.kt               화면(Compose)
-mac_server.py                     맥북 BLE peripheral 에코 서버 (bless)
-requirements.txt                  맥북 쪽 파이썬 의존성
-.github/workflows/build.yml       APK 빌드 + GitHub Release
+app/src/main/java/com/hoonyplus/macble/
+  MainActivity.kt          화면(Compose): 상태, 수동 테스트, Slack 설정, 로그
+  MacBleApp.kt             Application + AppContainer (HID/Slack/설정/로그 공유)
+  HidKeyboardManager.kt    BluetoothHidDevice 등록·연결·전송
+  HidKeyMap.kt             US 배열 HID 키 매핑, 단축키 파서, 리포트 생성
+  SlackSocketManager.kt    apps.connections.open + WebSocket + 이벤트 처리
+  MacBleService.kt         Foreground Service (connectedDevice)
+  AppPrefs.kt              Slack 설정 저장 (SharedPreferences)
+  LogStore.kt              화면 로그 (최근 300줄)
+app/src/test/java/com/hoonyplus/macble/HidKeyMapTest.kt  키 매핑 단위 테스트
+legacy/mac_server.py       (레거시) Android 8 BLE GATT 서버 — 지금은 불필요
+s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Windows)
+.github/workflows/build.yml
 ```
 
 ## 문제 해결
 
-- **목록에 MacBLE 이 안 보임**: 맥에서 `mac_server.py` 가 "광고를 시작했습니다" 로 떠 있는지,
-  맥 블루투스가 켜져 있는지 확인. 폰의 블루투스도 켜져 있어야 합니다.
-  Android 11 이하면 위치 서비스(GPS)가 켜져 있어야 스캔이 됩니다. 잠시 후 다시 "스캔 시작".
-- **연결은 되는데 메시지 준비가 안 됨**: 앱을 다시 열어 스캔·연결을 반복해 보세요.
-  맥 터미널에 `폰 연결됨` 이 뜨는지 확인합니다.
-- **맥에서 광고가 시작되지 않음**: 터미널에 블루투스 권한을 주지 않아서일 수 있습니다.
-  `시스템 설정 → 개인정보 보호 및 보안 → Bluetooth` 에서 터미널을 켜고 다시 실행하세요.
-- **실기기 테스트 범위**: 이 저장소는 APK 빌드·릴리스 첨부까지 자동으로 검증되었고,
-  실제 폰과 맥북에서의 BLE 송수신은 실기기에서 직접 확인해야 합니다.
+- **`HID 앱 등록 요청이 거부되었습니다`**: 블루투스가 켜져 있는지 확인 후 다시 **HID 시작**.
+  앱 권한(블루투스)을 거부했다면 시스템 설정 → 앱 → MacBLE → 권한에서 허용하세요.
+- **맥북 블루투스 목록에 폰이 안 보임**: **폰 검색 가능하게** 를 누른 뒤 300초 안에 맥북에서 검색하세요.
+  이미 예전에 페어링한 기록이 있으면 맥북/폰 양쪽에서 기존 페어링을 지우고 다시 연결하세요.
+- **키가 일부 안 들어감**: 맥북 입력 소스가 영문(ABC)인지 확인하세요. 한글 입력 소스에서는 다른 글자가 되거나 무시됩니다.
+- **Slack 이벤트가 안 옴**: 
+  - App-Level Token 이 `xapp-` 로 시작하고 `connections:write` 스코프가 있는지
+  - Channel ID 가 `C…` 로 시작하는지, 봇이 그 채널에 초대돼 있는지
+  - 앱이 **Socket Mode** 가 켜진 Slack 앱인지 확인하세요.
+  로그 영역에 `Socket Mode 연결됨`, `hello 수신`, `메시지 수신` 이 순서대로 찍히는지 보세요.
+- **실기기 테스트 범위**: 이 저장소는 단위 테스트(키 매핑)와 APK 빌드·릴리스까지 자동 검증됩니다.
+  실제 Galaxy S7(LineageOS 18.1)과 MacBook 사이의 Bluetooth HID 페어링·입력,
+  실제 Slack 워크스페이스에서의 Socket Mode 수신은 실기기에서 직접 확인해야 합니다.
 
 ## 갤럭시 S7 (SM-G930S) LineageOS 설치 도우미 (Windows)
 
