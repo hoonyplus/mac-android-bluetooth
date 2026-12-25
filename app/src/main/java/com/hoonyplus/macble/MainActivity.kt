@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
     private var slackEnabled by mutableStateOf(false)
     private var keepScreenOn by mutableStateOf(true)
     private var btNameInput by mutableStateOf(AppPrefs.DEFAULT_BLUETOOTH_NAME)
+    private var hidMode by mutableStateOf(HidMode.BLE)
 
     private var pendingAction: PendingAction? = null
     private var pendingConnectAddress: String? = null
@@ -119,6 +120,7 @@ class MainActivity : ComponentActivity() {
         autoEnter = cfg.autoEnter
         keepScreenOn = container.prefs.loadKeepScreenOn()
         btNameInput = container.prefs.loadBluetoothName()
+        hidMode = container.prefs.loadHidMode()
 
         // 첫 실행(기본값이 아직 없을 때)에는 블루투스 이름을 "MacBLE Keyboard" 로 한 번 자동 설정한다.
         // (폰 전체의 블루투스 이름이 바뀌며, 맥북 Bluetooth 목록에 이 이름으로 보이게 하는 것이 목표)
@@ -146,10 +148,18 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MainScreen() {
         val hidState by container.hid.state.collectAsState()
+        val bleState by container.ble.state.collectAsState()
         val slackState by container.slack.state.collectAsState()
         val logs by container.logs.logs.collectAsState()
         val bondedDevices by container.hid.bondedDevices.collectAsState()
         val adapterNameMessage by container.hid.adapterNameMessage.collectAsState()
+
+        // 현재 선택된 모드(BLE/Classic)의 상태를 화면에 보여 줄 값으로 추린다.
+        val activeState = if (hidMode == HidMode.BLE) bleState.state else hidState.state
+        val activeDeviceName = if (hidMode == HidMode.BLE) bleState.deviceName else hidState.deviceName
+        val activeMessage = if (hidMode == HidMode.BLE) bleState.message else hidState.message
+        val activeConnected = activeState == HidState.CONNECTED
+        val activeIdle = activeState == HidState.STOPPED || activeState == HidState.ERROR
 
         // 마지막 크래시 로그 파일(있으면 카드로 표시). IO 는 백그라운드 스레드에서.
         var crashFile by remember { mutableStateOf<CrashFileStore.CrashFile?>(null) }
@@ -198,9 +208,10 @@ class MainActivity : ComponentActivity() {
 
         // HID 나 Slack 이 켜져 있는 동안 화면 켜짐 유지 (토글 옵션, 기본 ON).
         val hidActive = hidState.state != HidState.STOPPED && hidState.state != HidState.ERROR
+        val bleActive = bleState.state != HidState.STOPPED && bleState.state != HidState.ERROR
         val slackActive = slackState.state != SlackSocketManager.SlackState.STOPPED &&
             slackState.state != SlackSocketManager.SlackState.ERROR
-        val keepScreen = keepScreenOn && (hidActive || slackActive)
+        val keepScreen = keepScreenOn && (hidActive || bleActive || slackActive)
         DisposableEffect(keepScreen) {
             if (keepScreen) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -218,12 +229,12 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.2.4",
+                        "MacBLE v0.2.5",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "순정 블루투스 HID 키보드 + Slack Socket Mode",
+                        "BLE HID(HID over GATT) · Classic 블루투스 HID 키보드 + Slack Socket Mode",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(10.dp))
@@ -297,40 +308,93 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // ── HID 모드 선택 (Classic HID / BLE HID) ────────────────
+            item {
+                Column(modifier = Modifier.padding(top = 4.dp)) {
+                    Text(
+                        "HID 모드",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hidMode == HidMode.BLE) {
+                            Button(
+                                onClick = { selectMode(HidMode.BLE) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("BLE HID") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { selectMode(HidMode.BLE) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("BLE HID") }
+                        }
+                        if (hidMode == HidMode.CLASSIC) {
+                            Button(
+                                onClick = { selectMode(HidMode.CLASSIC) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Classic HID") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { selectMode(HidMode.CLASSIC) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Classic HID") }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "BLE HID(기본) = HID over GATT — BluetoothGattServer + BLE 광고(0x1812). Classic Bluetooth 를 우회해 아이폰/맥북 호환을 노립니다. Classic HID = BluetoothHidDevice(Classic BT). 모드를 바꾸면 실행 중인 HID 는 중지됩니다.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
             // ── 연결 상태 ────────────────────────────────────────────
             item {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = MaterialTheme.shapes.medium
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
-                            "연결 상태",
+                            "연결 상태 (${if (hidMode == HidMode.BLE) "BLE HID" else "Classic HID"})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "HID 등록: ${hidStateLabel(hidState.state)}",
+                            "HID 등록: ${hidStateLabel(activeState)}",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "연결된 MacBook: ${hidState.deviceName ?: "없음"}",
+                            "연결된 기기: ${activeDeviceName ?: "없음"}",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        Text("안내: ${hidState.message}", style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            if (hidState.isReconnecting) {
-                                "자동 재연결: ${hidState.reconnectAttempt}/${hidState.reconnectMaxAttempts}회 시도 중"
-                            } else {
-                                "자동 재연결: 대기 (끊기면 ${HidKeyboardManager.RECONNECT_DELAY_MS / 1000}초 간격 최대 ${HidKeyboardManager.RECONNECT_MAX_ATTEMPTS}회)"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (hidState.isReconnecting) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (hidState.isReconnecting) Color(0xFFB26A00) else Color.Gray
-                        )
+                        Text("안내: $activeMessage", style = MaterialTheme.typography.bodySmall)
+                        if (hidMode == HidMode.BLE) {
+                            Text(
+                                "BLE 광고: ${if (bleState.advertising) "중" else "꺼짐"} · CCCD 알림 구독: ${if (bleState.notificationsEnabled) "됨" else "대기"} · MTU: ${if (bleState.mtu > 0) bleState.mtu else "-"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (bleState.notificationsEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (bleState.notificationsEnabled) Color(0xFF1B8A3A) else Color.Gray
+                            )
+                        } else {
+                            Text(
+                                if (hidState.isReconnecting) {
+                                    "자동 재연결: ${hidState.reconnectAttempt}/${hidState.reconnectMaxAttempts}회 시도 중"
+                                } else {
+                                    "자동 재연결: 대기 (끊기면 ${HidKeyboardManager.RECONNECT_DELAY_MS / 1000}초 간격 최대 ${HidKeyboardManager.RECONNECT_MAX_ATTEMPTS}회)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (hidState.isReconnecting) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (hidState.isReconnecting) Color(0xFFB26A00) else Color.Gray
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Slack Socket Mode: ${slackStateLabel(slackState.state)} — ${slackState.detail}",
@@ -348,32 +412,38 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (hidState.state == HidState.STOPPED || hidState.state == HidState.ERROR) {
+                        if (activeIdle) {
                             Button(
                                 onClick = { startHid() },
                                 modifier = Modifier.weight(1f)
-                            ) { Text("HID 시작") }
+                            ) { Text(if (hidMode == HidMode.BLE) "BLE HID 시작" else "HID 시작") }
                         } else {
                             OutlinedButton(
                                 onClick = { stopHid() },
                                 modifier = Modifier.weight(1f)
-                            ) { Text("HID 중지") }
+                            ) { Text(if (hidMode == HidMode.BLE) "BLE HID 중지" else "HID 중지") }
                         }
-                        OutlinedButton(
-                            onClick = { requestDiscoverable() },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("폰 검색 가능하게") }
+                        if (hidMode == HidMode.CLASSIC) {
+                            OutlinedButton(
+                                onClick = { requestDiscoverable() },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("폰 검색 가능하게") }
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "연결 순서: 1) HID 시작 → 2) 폰 검색 가능하게 → 3) MacBook 시스템 설정 > Bluetooth에서 이 폰(예: Galaxy S7)을 선택해 페어링 → 4) 아래 '페어링된 기기' 목록에서 MacBook을 누르고 '연결'을 탭(폰에서 connect()) → 상태가 '연결됨'이 되면 맥북에 키가 입력됩니다. 맥북에서 건 연결이 잠깐 붙었다가 바로 끊기면 이 '연결' 버튼을 쓰세요.",
+                        if (hidMode == HidMode.BLE) {
+                            "BLE HID 순서: 1) BLE HID 시작 → 상태 'BLE 광고 중' 확인 → 2) 아이폰/맥북 Bluetooth 설정에서 기존 'MacBLE Keyboard' 삭제(기기 잊기) → 3) 새 기기 검색에서 'MacBLE Keyboard' 선택 → 4) 폰에 뜨는 페어링 요청 수락 → CCCD 알림 구독이 켜지면 '연결됨'이 되고 키가 입력됩니다. 기존 Classic 페어링과 별개이므로 양쪽에서 기존 기기를 지우고 새로 페어링하세요."
+                        } else {
+                            "연결 순서: 1) HID 시작 → 2) 폰 검색 가능하게 → 3) MacBook 시스템 설정 > Bluetooth에서 이 폰(예: Galaxy S7)을 선택해 페어링 → 4) 아래 '페어링된 기기' 목록에서 MacBook을 누르고 '연결'을 탭(폰에서 connect()) → 상태가 '연결됨'이 되면 맥북에 키가 입력됩니다. 맥북에서 건 연결이 잠깐 붙었다가 바로 끊기면 이 '연결' 버튼을 쓰세요."
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
 
-            // ── 페어링된 기기 목록 + 수동 연결/해제 ─────────────────────
-            item {
+            // ── 페어링된 기기 목록 + 수동 연결/해제 (Classic HID 전용) ──
+            if (hidMode == HidMode.CLASSIC) item {
                 Column(modifier = Modifier.padding(top = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -525,7 +595,7 @@ class MainActivity : ComponentActivity() {
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "맥북 입력 소스를 영문(ABC)으로 둔 상태에서 영문·숫자·기호가 전송됩니다. 한글 등은 건너뜁니다.",
+                        "선택된 HID 모드(${if (hidMode == HidMode.BLE) "BLE" else "Classic"})로 전송합니다. 맥북 입력 소스를 영문(ABC)으로 둔 상태에서 영문·숫자·기호가 전송됩니다. 한글 등은 건너뜁니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFB26A00)
                     )
@@ -543,12 +613,12 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Button(
                             onClick = { manualSend(false) },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f)
                         ) { Text("Send") }
                         Button(
                             onClick = { manualSend(true) },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f)
                         ) { Text("Send + Enter") }
                     }
@@ -559,17 +629,17 @@ class MainActivity : ComponentActivity() {
                     ) {
                         OutlinedButton(
                             onClick = { manualKey(HidKeyMap.KEY_ENTER, "Enter") },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f)
                         ) { Text("Enter") }
                         OutlinedButton(
                             onClick = { manualKey(HidKeyMap.KEY_BACKSPACE, "Backspace") },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f)
                         ) { Text("Backspace") }
                         OutlinedButton(
                             onClick = { manualKey(HidKeyMap.KEY_ESC, "Esc") },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f)
                         ) { Text("Esc") }
                     }
@@ -580,19 +650,19 @@ class MainActivity : ComponentActivity() {
                     ) {
                         OutlinedButton(
                             onClick = { manualShortcut("CMD+K") },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) { Text("Cmd+K", maxLines = 1, softWrap = false) }
                         OutlinedButton(
                             onClick = { manualShortcut("CMD+SPACE") },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) { Text("Cmd+Space", maxLines = 1, softWrap = false) }
                         OutlinedButton(
                             onClick = { manualShortcut("CTRL+C") },
-                            enabled = hidState.isConnected,
+                            enabled = activeConnected,
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) { Text("Ctrl+C", maxLines = 1, softWrap = false) }
@@ -716,6 +786,7 @@ class MainActivity : ComponentActivity() {
 
     private fun sourceColor(source: String): Color = when (source) {
         "HID" -> Color(0xFF1E64C8)
+        "BLE" -> Color(0xFF00796B)
         "Slack" -> Color(0xFF1B8A3A)
         "수동" -> Color(0xFF7B3FA0)
         else -> Color.Gray
@@ -728,6 +799,8 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             list.add(Manifest.permission.BLUETOOTH_CONNECT)
             list.add(Manifest.permission.BLUETOOTH_SCAN)
+            // v0.2.5: BLE HID(BluetoothLeAdvertiser)는 Android 12+ 에서 BLUETOOTH_ADVERTISE 런타임 권한이 필요하다.
+            list.add(Manifest.permission.BLUETOOTH_ADVERTISE)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -764,18 +837,48 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        container.hid.start()
-        if (container.hid.state.value.state != HidState.ERROR) {
-            MacBleService.start(this)
+        if (hidMode == HidMode.BLE) {
+            container.ble.start()
+            if (container.ble.state.value.state != HidState.ERROR) {
+                MacBleService.start(this)
+            }
+        } else {
+            container.hid.start()
+            if (container.hid.state.value.state != HidState.ERROR) {
+                MacBleService.start(this)
+            }
         }
     }
 
     private fun stopHid() {
-        container.hid.stop()
+        if (hidMode == HidMode.BLE) {
+            container.ble.stop()
+        } else {
+            container.hid.stop()
+        }
         if (!container.slack.isRunning) {
             MacBleService.stop(this)
         }
     }
+
+    /** 모드 전환 — 실행 중인 HID 를 모두 중지하고 선택값을 저장한다. */
+    private fun selectMode(mode: HidMode) {
+        if (hidMode == mode) return
+        if (container.hid.state.value.state != HidState.STOPPED) container.hid.stop()
+        if (container.ble.state.value.state != HidState.STOPPED) container.ble.stop()
+        hidMode = mode
+        container.prefs.saveHidMode(mode)
+        container.logs.add(
+            "모드",
+            "HID 모드 → ${if (mode == HidMode.BLE) "BLE HID (HID over GATT)" else "Classic HID (BluetoothHidDevice)"}"
+        )
+        if (!container.slack.isRunning) {
+            MacBleService.stop(this)
+        }
+    }
+
+    private fun activeConnectedNow(): Boolean =
+        if (hidMode == HidMode.BLE) container.ble.state.value.isConnected else container.hid.state.value.isConnected
 
     private fun requestDiscoverable() {
         if (!requestThen(PendingAction.DISCOVERABLE)) return
@@ -838,27 +941,39 @@ class MainActivity : ComponentActivity() {
             container.logs.add("수동", "보낼 텍스트가 비어 있습니다")
             return
         }
-        if (!container.hid.state.value.isConnected) {
-            container.logs.add("수동", "MacBook이 연결되지 않았습니다")
+        if (!activeConnectedNow()) {
+            container.logs.add("수동", "HID 기기가 연결되지 않았습니다")
             return
         }
-        container.hid.sendText(inputText, enterAfter, "수동")
+        if (hidMode == HidMode.BLE) {
+            container.ble.sendText(inputText, enterAfter, "수동")
+        } else {
+            container.hid.sendText(inputText, enterAfter, "수동")
+        }
     }
 
     private fun manualKey(keyCode: Int, label: String) {
-        if (!container.hid.state.value.isConnected) {
-            container.logs.add("수동", "MacBook이 연결되지 않았습니다")
+        if (!activeConnectedNow()) {
+            container.logs.add("수동", "HID 기기가 연결되지 않았습니다")
             return
         }
-        container.hid.sendSpecial(keyCode, label, HidModifier.NONE, "수동")
+        if (hidMode == HidMode.BLE) {
+            container.ble.sendSpecial(keyCode, label, HidModifier.NONE, "수동")
+        } else {
+            container.hid.sendSpecial(keyCode, label, HidModifier.NONE, "수동")
+        }
     }
 
     private fun manualShortcut(spec: String) {
-        if (!container.hid.state.value.isConnected) {
-            container.logs.add("수동", "MacBook이 연결되지 않았습니다")
+        if (!activeConnectedNow()) {
+            container.logs.add("수동", "HID 기기가 연결되지 않았습니다")
             return
         }
-        container.hid.sendShortcut(spec, "수동")
+        if (hidMode == HidMode.BLE) {
+            container.ble.sendShortcut(spec, "수동")
+        } else {
+            container.hid.sendShortcut(spec, "수동")
+        }
     }
 
     // ── Slack Socket Mode ──────────────────────────────────────────
@@ -874,8 +989,10 @@ class MainActivity : ComponentActivity() {
         } else {
             container.slack.stop()
             slackEnabled = false
-            if (container.hid.state.value.state == HidState.STOPPED ||
-                container.hid.state.value.state == HidState.ERROR
+            if ((container.hid.state.value.state == HidState.STOPPED ||
+                    container.hid.state.value.state == HidState.ERROR) &&
+                (container.ble.state.value.state == HidState.STOPPED ||
+                    container.ble.state.value.state == HidState.ERROR)
             ) {
                 MacBleService.stop(this)
             }

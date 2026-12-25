@@ -1,14 +1,55 @@
-# mac-android-bluetooth (MacBLE) v0.2.4
+# mac-android-bluetooth (MacBLE) v0.2.5
 
-안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **순정 블루투스 HID 키보드**로 만들어
-맥북에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
+안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **블루투스 HID 키보드**로 만들어
+맥북·아이폰에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
 - **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
-- 폰의 `BluetoothHidDevice`(API 28+)로 USB HID 부트 키보드를 등록하면,
-  맥북이 이를 평범한 블루투스 키보드처럼 페어링해 인식합니다.
+- **v0.2.5 부터 HID 모드를 화면에서 고릅니다(기본값 `BLE HID`)**:
+  - `BLE HID` = **HID over GATT (HoG)** — `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` 로 HID Service(`0x1812`)를 광고해 Classic Bluetooth 를 완전히 우회합니다. macOS·iOS 호환을 노립니다.
+  - `Classic HID` = 기존 `BluetoothHidDevice`(Classic BT) 방식.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
 
-## v0.2.4 변경 사항 — Apple(iOS·macOS) HID 호환 수정
+## v0.2.5 변경 사항 — BLE HID over GATT 키보드 모드 추가
+
+증상: S7(LineageOS 18.1)에서 Classic BT(`BluetoothHidDevice`)는 맥북·아이폰에서 `연결됨 → 프로토콜 모드: Report → 즉시 해제됨` 이 반복됐습니다(v0.2.4 의 Report ID 1·outQos 로도 동일). Android 의 Classic BT 는 Class of Device 가 스마트폰(`0x5A020C`)으로 고정돼 있고 앱이 바꿀 공개 API 가 없습니다.
+v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `BluetoothLeAdvertiser`)** 모드를 추가해 Classic BT 를 우회합니다. 기존 Classic 모드도 남아 있고, 앱 화면 위의 **HID 모드** 에서 `Classic HID` / `BLE HID` 를 전환합니다(기본값 **BLE HID**, 선택값은 SharedPreferences 에 저장).
+
+- **`BleHidKeyboardManager.kt` 신규** — `BleHidDescriptor`(순수 상수) + `BleHidKeyboardManager`(GATT 서버·광고·알림 전송):
+  - `BluetoothAdapter.isMultipleAdvertisementSupported` 확인(미지원 시 로그·화면에 명확한 오류).
+  - **GATT 서비스 3개를 하나씩 순서대로 등록** (`addService` → `onServiceAdded` → 다음 서비스; Android 스택에서 안정적, kshoji `HidPeripheral` 과 같은 방식):
+    - **HID Service (`0x1812`)**:
+      - `HID Information` (`0x2A4A`, READ): `01 11 00 02` (HID v1.11, normally connectable)
+      - `Report Map` (`0x2A4B`, **READ_ENCRYPTED**): 기존 `HidDescriptor.REPORT_DESCRIPTOR` 재사용 (Report ID 1 `0x85 0x01` 포함)
+      - `HID Control Point` (`0x2A4C`, WRITE_NO_RESPONSE)
+      - `Protocol Mode` (`0x2A4E`, READ | WRITE_NO_RESPONSE, 기본 `0x01` Report)
+      - `Boot Keyboard Input Report` (`0x2A22`, READ_ENCRYPTED | NOTIFY + CCCD `0x2902`)
+      - `Input Report` (`0x2A4D`, READ_ENCRYPTED | NOTIFY + CCCD `0x2902` READ/WRITE_ENCRYPTED + Report Reference `0x2908` READ_ENCRYPTED `[0x01, 0x01]` = Report ID 1 Input)
+      - `Output Report` (`0x2A4D`, READ_ENCRYPTED | WRITE | WRITE_NO_RESPONSE + Report Reference `0x2908` READ_ENCRYPTED `[0x01, 0x02]` = Report ID 1 Output)
+    - **Battery Service (`0x180F`)**: `Battery Level` (`0x2A19`, READ | NOTIFY, 기본 100%)
+    - **Device Information Service (`0x180A`)**: `PnP ID` (`0x2A50`, READ) `02 5E 04 45 00 01 00`, `Manufacturer Name` (`0x2A29`) `"hoonyplus"`, `Model Number` (`0x2A24`) `"MacBLE Keyboard"`
+  - **Report ID 규칙**: HoG 에서는 Report Reference Descriptor 가 Report ID 를 나르므로, 디스크립터의 `0x85 0x01` 은 유지하되 notification 값은 **Report ID 바이트를 뺀 8바이트**만 보냅니다(`HidKeyMap.reportFor` 그대로, `notifyCharacteristicChanged`).
+  - **BLE 광고 (`BluetoothLeAdvertiser`)**: `ADVERTISE_MODE_LOW_LATENCY`, `connectable=true`, `timeout=0`, `TX_POWER_HIGH`.
+    - ADV = Flags(3B) + 16-bit UUID `0x1812`(4B) + 디바이스 이름 `MacBLE Keyboard`(15B → 17B) = **26/31바이트** (한도 이내, 로그로 계산값 출력). Scan Response = Battery Service `0x180F`.
+    - 이름이 길어 31바이트를 넘으면(`DATA_TOO_LARGE` 또는 사전 계산) 디바이스 이름을 **Scan Response 로 옮겨** 자동 재시도합니다.
+    - 참고: GAP `Appearance`(Keyboard `0x03C1`)는 Android `AdvertiseData.Builder` 에 공개 메서드가 없어 광고에 넣을 수 없습니다 — 상수(`BleHidDescriptor.APPEARANCE_*`)로 두고 광고 설정 로그에 기록만 합니다.
+  - **페어링/연결 콜백 로그** (실기기 진단이 로그 한 장에 끝나도록):
+    - `onConnectionStateChange`(연결됨/해제됨·status·bond·유지시간), `onMtuChanged`, `onServiceAdded`
+    - `onCharacteristicReadRequest` / `onCharacteristicWriteRequest` (Protocol Mode·HID Control Point·Output LED)
+    - `onDescriptorReadRequest` / `onDescriptorWriteRequest` (**CCCD 구독 활성화 여부** 표시)
+    - 연결 시 아직 본딩 전이면 `device.createBond()` 요청(폰에 페어링 확인 창), 본딩 상태 변경 방송(`ACTION_BOND_STATE_CHANGED`) 로그.
+    - 연결이 끊기면 BLE 광고를 자동 재시작합니다.
+  - **상태 표시**: 연결 + Input Report CCCD 구독(알림 활성화)이 끝나면 `CONNECTED`(`연결됨 — 알림 구독됨`). 화면에 `BLE 광고 / CCCD 알림 구독 / MTU` 를 표시합니다.
+- **모드 통합 (`MainActivity.kt`, `MacBleApp.kt`, `AppPrefs.kt`)**:
+  - 연결 상태 카드 위에 **HID 모드** 버튼 두 개(`BLE HID` / `Classic HID`, 기본 `BLE HID`). 전환하면 실행 중인 HID 를 중지하고 선택값을 `macble_prefs`의 `hid_mode` 에 저장합니다.
+  - **Slack Socket Mode 수신 → 현재 활성 모드(BLE/Classic)의 `sendText` 로 자동 라우팅**. 수동 전송 테스트·단축키도 선택된 모드로 보냅니다.
+  - 버튼 라벨 `BLE HID 시작` / `BLE HID 중지`. Classic 전용 UI(폰 검색 가능하게·페어링된 기기 연결/해제)는 Classic 모드에서만 표시.
+- **권한**: `BLUETOOTH_ADVERTISE`(Android 12+ 런타임, 이하는 `BLUETOOTH_ADMIN`), `ACCESS_FINE_LOCATION`(Android 11 이하 호환, maxSdk 30), `android.hardware.bluetooth_le` feature(required=false) 추가.
+- **단위 테스트**: `BleHidDescriptorTest` 9개 추가 — HoG UUID(`0x1812`/`0x180F`/`0x180A`·characteristic·descriptor) 값, HID Information `01 11 00 02`, PnP ID, Report Reference `[1,1]`/`[1,2]`, Report Map 의 Report ID 1 재사용, **Report ID 바이트를 뺀 8바이트 페이로드**, Appearance `0x03C1`(C1 03), Protocol Mode/배터리 기본값, **광고 패킷 크기 계산(<=31B, Scan Response 분리 포함)**. 기존 20개 포함 **총 29개 통과**.
+- **버전**: versionName `0.2.5` / versionCode `7`, 헤더 `MacBLE v0.2.5`.
+
+**S7 테스트 순서 (v0.2.5)**: 기존 앱 덮어쓰기 설치 → **맥북/아이폰 Bluetooth 에서 기존 `MacBLE Keyboard` 삭제(기기 잊기)** → 앱에서 **`BLE HID` 모드** 선택 확인 → **`BLE HID 시작`** → 상태 `BLE 광고 중` 확인 → 아이폰/맥북 Bluetooth 에서 **`MacBLE Keyboard` 새 페어링** → 폰의 페어링 요청 수락 → 상태 `연결됨 — 알림 구독됨` → 수동 전송으로 키 입력 확인.
+
+## v0.2.4 변경 사항 (이전 버전)
 
 증상: 맥북에서 `연결됨 → 프로토콜 모드: Report → 즉시 해제됨` (아이폰에서도 동일). 원인은 기기의 `BluetoothHidDevice` 등록 내용이 Apple HID 호스트가 요구하는 형식과 맞지 않던 것입니다.
 
@@ -90,9 +131,9 @@
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.2.4 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.4/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.4/macble-v0.2.4-debug.apk>)
-  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.4 파일이 내려옵니다.
+- **v0.2.5 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.5/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.5/macble-v0.2.5-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.5 파일이 내려옵니다.
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -126,9 +167,19 @@
 
 ## 사용 순서
 
-### 1) HID 키보드 시작 → 맥북 페어링 → 폰에서 연결
+### 0) BLE HID 모드 (기본값, v0.2.5) — 아이폰/맥북 새 페어링
 
-0. **v0.2.4 부터(새 디스크립터)**: 맥북과 아이폰에서 기존 `MacBLE Keyboard` 페어링을 **삭제(기기 잊기)** 한 뒤 아래 순서로 다시 페어링하세요.
+1. 맥북과 아이폰 Bluetooth 설정에서 기존 `MacBLE Keyboard` 기기를 **삭제(기기 잊기)** 합니다.
+2. 앱 위쪽 **HID 모드** 가 **BLE HID** 인지 확인하고 **BLE HID 시작** 을 누릅니다.
+   - 상태가 `BLE 광고 중` 이 되고 로그에 `광고 데이터: ADV … 26/31바이트` 가 남습니다.
+3. 아이폰/맥북 Bluetooth 에서 새 기기 검색 → **`MacBLE Keyboard`** 선택 → 폰에 뜨는 페어링 요청을 수락합니다.
+4. 상태가 `HID 등록: 등록됨 — 연결됨`, `CCCD 알림 구독: 됨` 이 되면 수동 전송 테스트로 확인합니다.
+   - 연결이 끊기면 BLE 광고가 자동으로 다시 시작됩니다.
+5. Classic 방식으로 돌아가려면 **Classic HID** 버튼을 누르고 아래 순서를 따릅니다.
+
+### 1) Classic HID 키보드 시작 → 맥북 페어링 → 폰에서 연결 (HID 모드 = Classic HID)
+
+0. **v0.2.4 부터(새 디스크립터)**: 맥북과 아이폰에서 기존 `MacBLE Keyboard` 페어링을 **삭제(기기 잊기)** 한 뒤 아래 순서로 다시 페어링하세요. (v0.2.5 부터는 기본 모드가 `BLE HID` 이므로 Classic 을 쓰려면 **Classic HID** 버튼을 먼저 누르세요.)
    반드시 **폰에서 `HID 시작` 을 먼저 ON**(상태 `등록됨 — 연결 대기`) 으로 만든 다음 맥북/아이폰에서 새로 페어링합니다.
 1. 폰에서 MacBLE 앱을 열고 **HID 시작** 을 누릅니다.
    - 상태가 `등록됨 — 연결 대기` 가 되면 폰이 블루투스 HID 키보드로 등록된 것입니다.
@@ -215,6 +266,16 @@ Slack 앱 설정이 필요합니다.
   단축키 파서(`CMD+K`, `CMD+SPACE`, `CTRL+C`, `CMD+SHIFT+Z`, `OPT+LEFT`, `F1`~`F12` 등)
 - 모든 키 입력은 하나의 Mutex 로 직렬화해 수동 입력과 Slack 입력이 섞이지 않습니다.
 
+### BLE HID over GATT (`BleHidKeyboardManager.kt`, v0.2.5)
+
+- `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` — Classic BT(`BluetoothHidDevice`) 를 쓰지 않습니다.
+- 서비스 3개를 `addService` → `onServiceAdded` 순서로 등록: HID Service `0x1812`(characteristic 7개), Battery `0x180F`, Device Information `0x180A` (위 v0.2.5 변경 사항의 표 참고).
+- Report Map·Report Reference·Input Report 는 iOS 호환을 위해 encrypted read 권한(`PERMISSION_READ_ENCRYPTED`). Report Map·CCCD 는 Silicon Labs BLE HID 가이드·kshoji `BLE-HID-Peripheral-for-Android` 와 같은 권한 구성입니다.
+- 키 입력: `HidKeyMap.reportFor(...)` 로 만든 **Report ID 없는 8바이트**를 `notifyCharacteristicChanged` 로 전송 (Android 13+ 는 value 인자 overload, 그 이하는 `characteristic.value = …` 후 전송). key down → 24ms → key up(0) → 12ms + 8ms 간격.
+- 광고: `LOW_LATENCY`, connectable, timeout 0, TX power HIGH, ADV = `0x1812` + 이름(26/31B), Scan Response = `0x180F`. `DATA_TOO_LARGE` 시 이름을 Scan Response 로 옮겨 재시도. 연결이 끊기면 광고 재시작.
+- `isMultipleAdvertisementSupported=false` 면 명확한 오류 로그·메시지(`Classic HID 모드를 쓰세요`).
+- 텍스트 변환·단축키 파서·Mutex 직렬화는 Classic 과 같은 `HidKeyMap` 을 재사용합니다.
+
 ### Slack Socket Mode (`SlackSocketManager.kt`)
 
 - `POST https://slack.com/api/apps.connections.open` (Bearer `xapp-…`) → `url`(wss://…)
@@ -226,9 +287,9 @@ Slack 앱 설정이 필요합니다.
 
 ### 권한
 
-- Android 12 (API 31) 이상: `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` 런타임 요청 (`setName`·`getName`·`connect`·`disconnect`·`bondedDevices` 에 필요)
+- Android 12 (API 31) 이상: `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`(BLE HID 광고) 런타임 요청 (`setName`·`getName`·`connect`·`disconnect`·`bondedDevices` 에 필요)
 - Android 13 (API 33) 이상: `POST_NOTIFICATIONS` 런타임 요청
-- Android 11 (API 30) 이하: `BLUETOOTH`, `BLUETOOTH_ADMIN` (설치 시 부여, 런타임 요청 없음)
+- Android 11 (API 30) 이하: `BLUETOOTH`, `BLUETOOTH_ADMIN` (설치 시 부여, 런타임 요청 없음), `ACCESS_FINE_LOCATION`(maxSdk 30, BLE 스캔/광고 호환 선언)
 - `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `INTERNET`
 
 ## 서명과 업데이트
@@ -253,8 +314,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.2.4
-git push origin v0.2.4
+git tag v0.2.5
+git push origin v0.2.5
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -267,25 +328,27 @@ git push origin v0.2.4
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.2.4` / versionCode `6`
+- versionName `0.2.5` / versionCode `7`
 
 ## 폴더 구조
 
 ```
 app/src/main/java/com/hoonyplus/macble/
-  MainActivity.kt          화면(Compose): 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 수동 테스트, Slack 설정, 로그
-  MacBleApp.kt             Application + AppContainer (HID/Slack/설정/로그 공유)
-  HidKeyboardManager.kt    BluetoothHidDevice 등록·연결(connect/disconnect/자동 재연결)·진단 로그·블루투스 이름
+  MainActivity.kt          화면(Compose): HID 모드 전환(BLE/Classic), 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 수동 테스트, Slack 설정, 로그
+  MacBleApp.kt             Application + AppContainer (HID/BLE/Slack/설정/로그 공유, Slack 수신을 활성 모드로 라우팅)
+  BleHidKeyboardManager.kt (v0.2.5) BLE HID over GATT: GATT 서버 3개 서비스·BLE 광고·CCCD 구독·알림 전송·진단 로그·BleHidDescriptor 상수
+  HidKeyboardManager.kt    Classic BluetoothHidDevice 등록·연결(connect/disconnect/자동 재연결)·진단 로그·블루투스 이름
   HidKeyMap.kt             US 배열 HID 키 매핑, 단축키 파서, 리포트 생성
   SlackSocketManager.kt    apps.connections.open + WebSocket + 이벤트 처리
   MacBleService.kt         Foreground Service (connectedDevice)
-  AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름)
+  AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름, HID 모드 `hid_mode` — 기본 ble)
   LogStore.kt              화면 로그 (최근 300줄) + 파일 영속화(재시작 시 복원)
   LogFilePersistence.kt    최근 로그 300줄을 filesDir/macble-log.txt 에 비동기·저빈도 저장
   CrashReport.kt           크래시 리포트 텍스트 생성·파싱·비밀값 가림 (JVM 단위 테스트 대상)
   CrashHandler.kt          전역 크래시 핸들러 + 크래시 파일 저장/조회/삭제 (Download/MediaStore/내부 저장소)
 app/src/test/java/com/hoonyplus/macble/HidKeyMapTest.kt  키 매핑 단위 테스트
 app/src/test/java/com/hoonyplus/macble/CrashReportTest.kt  크래시 리포트·로그 영속화 단위 테스트
+app/src/test/java/com/hoonyplus/macble/BleHidDescriptorTest.kt  (v0.2.5) HoG 상수·Report Reference·광고 패킷 크기 단위 테스트
 legacy/mac_server.py       (레거시) Android 8 BLE GATT 서버 — 지금은 불필요
 s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Windows)
 .github/workflows/build.yml
@@ -293,6 +356,9 @@ s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Window
 
 ## 문제 해결
 
+- **v0.2.5 BLE HID 가 아이폰/맥북 목록에 안 보임**: `BLE HID 시작` 후 상태가 `BLE 광고 중` 인지 확인하세요. `BLE 광고 실패: DATA_TOO_LARGE` 면 이름이 너무 길어 자동으로 Scan Response 로 옮겨 재시도합니다(로그에 `광고 데이터(축소)`). `isMultipleAdvertisementSupported=false` 오류면 그 기기는 BLE peripheral 광고를 지원하지 않습니다.
+- **BLE HID 연결 후 바로 끊김/키 입력 안 됨**: 호스트가 기존 `MacBLE Keyboard` 페어링을 캐시하고 있을 수 있습니다. 맥북/아이폰에서 기존 기기를 **삭제(기기 잊기)** 후 새로 페어링하세요. 로그에서 `DESC WRITE 요청: [Input Report] CCCD … value=[01 00]` 과 `CCCD 구독 활성화` 줄이 있는지 확인하세요. `Protocol Mode → Boot` 로 들어오면 Boot 모드(호스트가 Boot Protocol 선택) 상태입니다.
+- **BLE HID 시작 시 `GATT 서버를 열지 못했습니다`**: 블루투스가 켜져 있는지, 다른 앱이 BLE 광고를 점유하고 있지 않은지 확인하세요.
 - **v0.2.3 이하에서 맥북/아이폰이 `연결됨 → 프로토콜 모드: Report → 즉시 해제됨`**: v0.2.4 에서 Report ID 1·QoS·디스크립터 순서를 고쳤습니다(위 v0.2.4 변경 사항).
   설치 후 **맥북/아이폰에서 기존 기기를 삭제 → 폰에서 HID 시작 먼저 ON → 새로 페어링** 하세요. 새 페어링 없이는 호스트가 옛 디스크립터를 계속 씁니다.
 - **맥북/아이폰 Bluetooth 목록에 휴대폰 아이콘·종류로 표시됨**: Android 의 Class of Device 가 `Phone/Smartphone`(0x5A020C)로 고정되어 앱이 바꿀 수 없기 때문입니다(휴대폰 제조사/OS 값). HID 키보드 연결은 SDP 레코드로 이뤄지므로 이 표시 자체가 차단 사유는 아닙니다.

@@ -2,6 +2,9 @@ package com.hoonyplus.macble
 
 import android.content.Context
 
+/** HID 연결 방식. CLASSIC = BluetoothHidDevice(Classic BT), BLE = HID over GATT(BluetoothGattServer + BLE 광고). 기본값 BLE. */
+enum class HidMode { CLASSIC, BLE }
+
 /**
  * 앱 내부 저장소(SharedPreferences, MODE_PRIVATE)에 Slack 설정을 저장한다.
  * 토큰은 로그·화면·커밋에 출력하지 않는다. (android:allowBackup="false" 로 백업 제외)
@@ -56,9 +59,22 @@ class AppPrefs(context: Context) {
             .apply()
     }
 
+    /** HID 모드 선택값. 저장값이 없으면 BLE HID(기본값). */
+    fun loadHidMode(): HidMode =
+        if (prefs.getString(KEY_HID_MODE, MODE_BLE) == MODE_CLASSIC) HidMode.CLASSIC else HidMode.BLE
+
+    fun saveHidMode(mode: HidMode) {
+        prefs.edit()
+            .putString(KEY_HID_MODE, if (mode == HidMode.BLE) MODE_BLE else MODE_CLASSIC)
+            .apply()
+    }
+
     companion object {
         /** 블루투스 어댑터 이름 기본값 — 맥북 Bluetooth 목록에 키보드 이름처럼 보이게. */
         const val DEFAULT_BLUETOOTH_NAME = "MacBLE Keyboard"
+
+        const val MODE_BLE = "ble"
+        const val MODE_CLASSIC = "classic"
 
         /** SharedPreferences 파일명: /data/data/com.hoonyplus.macble/shared_prefs/macble_prefs.xml */
         private const val PREFS_NAME = "macble_prefs"
@@ -68,5 +84,6 @@ class AppPrefs(context: Context) {
         private const val KEY_AUTO_ENTER = "slack_auto_enter"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         private const val KEY_BLUETOOTH_NAME = "bluetooth_name"
+        private const val KEY_HID_MODE = "hid_mode"
     }
 }

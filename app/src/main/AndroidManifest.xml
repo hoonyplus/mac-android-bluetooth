@@ -4,6 +4,9 @@
     <uses-feature
         android:name="android.hardware.bluetooth"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
 
     <!-- Android 11(API 30) 이하: 설치 시 부여되는 일반 권한 -->
     <uses-permission
@@ -18,6 +21,12 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
+    <!-- v0.2.5 BLE HID: BluetoothLeAdvertiser (Android 12+ 런타임, 이하는 BLUETOOTH_ADMIN) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <!-- Android 11 이하 BLE 스캔/광고 호환 -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
 
     <!-- Slack Socket Mode (앱 연결 URL 요청 + WebSocket) -->
     <uses-permission android:name="android.permission.INTERNET" />
