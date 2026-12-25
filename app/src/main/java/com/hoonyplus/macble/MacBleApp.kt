@@ -20,7 +20,7 @@ class MacBleApp : Application() {
 class AppContainer(context: Context) {
     val prefs = AppPrefs(context)
     val logs = LogStore()
-    val hid = HidKeyboardManager(context, logs)
+    val hid = HidKeyboardManager(context, logs) { prefs.loadBluetoothName() }
     val slack = SlackSocketManager(context, logs, prefs) { incoming ->
         // 자동 Enter 옵션은 메시지가 올 때의 저장값을 따른다.
         val autoEnter = prefs.loadSlack().autoEnter

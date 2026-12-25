@@ -1,4 +1,4 @@
-# mac-android-bluetooth (MacBLE) v0.2.0
+# mac-android-bluetooth (MacBLE) v0.2.1
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **순정 블루투스 HID 키보드**로 만들어
 맥북에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
@@ -8,32 +8,74 @@
   맥북이 이를 평범한 블루투스 키보드처럼 페어링해 인식합니다.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
 
+## v0.2.1 변경 사항
+
+- **연결 버튼**: HID 등록이 끝나면 폰에 페어링(본딩)된 기기 목록이 나오고, 기기의 **연결** 을 누르면
+  폰에서 `BluetoothHidDevice.connect(device)` 를 호출합니다(결과를 로그·상태에 표시). **연결 해제** 버튼도 추가.
+- **자동 재연결**: HID 가 켜져 있고 연결했던 기기가 `STATE_DISCONNECTED` / `onVirtualCableUnplug` 로 끊기면
+  4초 간격으로 최대 10회 `connect()` 를 다시 겁니다(화면에 `자동 재연결: n/10회` 표시). HID 중지·수동 해제 시 멈춥니다.
+- **화면 켜짐 유지**: HID 나 Slack 이 켜져 있는 동안 `FLAG_KEEP_SCREEN_ON` 을 적용하는 토글(기본 ON).
+- **진단 로그**: `onConnectionStateChanged` 를 `연결 중 / 연결됨 / 해제 중 / 해제됨` 으로 로그에 남기고,
+  해제 순간의 진단(본딩 상태·기기 타입·어댑터/HID 프로필 상태·유지 시간·해제 경로)을 한 줄로 기록합니다.
+- **블루투스 이름**: 앱에서 폰 전체의 블루투스 이름을 바꿉니다(기본 `MacBLE Keyboard`, 첫 실행 때 한 번 자동 설정).
+  `BluetoothAdapter.setName()` 을 호출하며, 맥북 Bluetooth 목록에 이 이름으로 보입니다.
+- **고정 서명 키**: v0.2.1 릴리스 APK 는 고정 서명 키로 서명되어, v0.2.1 부터는 같은 서명의 다음 버전을
+  `adb install -r` 로 덮어쓰기 업데이트할 수 있습니다.
+
 ## APK 다운로드 (폰 브라우저에서 열기)
 
-- **v0.2.0 debug APK**:
-  <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>
+- **항상 최신 빌드 (고정 파일명)**:
+  <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
+- **v0.2.1 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.1/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.1/macble-v0.2.1-debug.apk>)
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
 ### 폰에 설치하기
 
 1. 안드로이드 폰의 브라우저(Chrome 등)에서 위 APK 링크를 엽니다.
-2. 내려받은 `macble-v0.2.0-debug.apk` 를 누릅니다.
+2. 내려받은 `macble-debug.apk` 를 누릅니다.
 3. "출처를 알 수 없는 앱 설치" 안내가 나오면 브라우저에게 설치 권한을 허용합니다.
    (Play 프로텍트 경고가 뜨면 "설치" 선택)
 4. 앱 서랍에서 **MacBLE** 을 엽니다.
+5. **v0.2.0 에서 올라오는 경우**: v0.2.0 은 임시 디버그 키로 서명돼 있어 v0.2.1(고정 키 서명)과 서명이 다릅니다.
+   이번 한 번은 기존 앱을 제거한 뒤 설치해야 하며, Slack 토큰 등은 아래처럼 adb 로 백업·복원합니다.
+   v0.2.1 부터는 같은 키로 서명하므로 다음 버전부터 `adb install -r` 덮어쓰기가 됩니다.
+
+   ```bash
+   # 1) 제거 전: 앱 내부 SharedPreferences 백업 (토큰이 들어 있으니 화면·채팅에 출력하지 마세요)
+   adb exec-out run-as com.hoonyplus.macble cat shared_prefs/macble_prefs.xml > macble_prefs.xml
+
+   # 2) 제거 후 고정 서명 APK 설치
+   adb uninstall com.hoonyplus.macble
+   adb install macble-debug.apk
+
+   # 3) 복원 (run-as 는 디버그 빌드에서만 동작) — 앱을 열기 전에 실행
+   adb push macble_prefs.xml /data/local/tmp/macble_prefs.xml
+   adb shell "run-as com.hoonyplus.macble sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/macble_prefs.xml shared_prefs/macble_prefs.xml'"
+   adb shell rm /data/local/tmp/macble_prefs.xml
+   ```
+
+   저장 파일: `/data/data/com.hoonyplus.macble/shared_prefs/macble_prefs.xml`
+   (키: `slack_app_token`, `slack_bot_token`, `slack_channel_id`, `slack_auto_enter`, `keep_screen_on`, `bluetooth_name`)
 
 ## 사용 순서
 
-### 1) HID 키보드 시작 → 맥북 페어링
+### 1) HID 키보드 시작 → 맥북 페어링 → 폰에서 연결
 
 1. 폰에서 MacBLE 앱을 열고 **HID 시작** 을 누릅니다.
    - 상태가 `등록됨 — 연결 대기` 가 되면 폰이 블루투스 HID 키보드로 등록된 것입니다.
 2. **폰 검색 가능하게** 를 누릅니다(300초 동안 폰이 검색됩니다).
-3. 맥북: **시스템 설정 → Bluetooth** 에서 이 폰(예: `Galaxy S7`, LineageOS 기기 이름)을 선택해 연결합니다.
+3. 맥북: **시스템 설정 → Bluetooth** 에서 이 폰을 선택해 페어링합니다.
    - 처음 한 번은 폰 화면에 페어링 요청 창이 뜰 수 있습니다 → 허용/페어링.
-   - 앱 상태가 `HID 등록: 등록됨 — 연결됨`, `연결된 MacBook: <기기명>` 이 되면 준비 완료입니다.
-4. 맥북에서 텍스트 편집기를 열어 두고 앱의 **수동 전송 테스트** 로 확인합니다.
+4. 앱의 **페어링된 기기 (폰에 본딩됨)** 목록에서 MacBook을 찾아 **연결** 을 누릅니다.
+   - 폰에서 `BluetoothHidDevice.connect(device)` 를 호출하고 결과를 로그에 남깁니다(`connect(...) → true/false`).
+   - 맥북에서 건 연결이 잠깐 `연결됨` 이 되었다가 바로 끊기는 경우, 이 버튼으로 폰에서 연결하면 유지되는 경우가 많습니다.
+   - 목록이 비어 있으면 **새로고침** 을 누릅니다.
+5. 앱 상태가 `HID 등록: 등록됨 — 연결됨`, `연결된 MacBook: <기기명>` 이 되면 준비 완료입니다.
+6. 연결이 끊기면 4초 간격으로 최대 10회 자동 재연결합니다(화면에 `자동 재연결: n/10회 시도 중` 표시).
+   - 직접 끊으려면 **연결 해제**, 자동 재연결까지 멈추려면 **HID 중지**.
+7. 맥북에서 텍스트 편집기를 열어 두고 앱의 **수동 전송 테스트** 로 확인합니다.
    - 텍스트 입력 + **Send** / **Send + Enter**
    - **Enter** / **Backspace** / **Esc**
    - 단축키 테스트: **Cmd+K**, **Cmd+Space**, **Ctrl+C**
@@ -43,7 +85,21 @@
 > 한글 등 US 배열에 없는 문자는 전송하지 않고 로그에 건너뛴 개수를 표시합니다.
 > (두벌식 매핑은 `HidKeyMap.kt` 에 별도로 추가할 수 있게 분리해 두었습니다.)
 
-### 2) Slack Socket Mode 수신 (선택)
+### 2) 블루투스 이름 — 맥북 목록에 키보드처럼 보이게
+
+- 앱의 **블루투스 이름 (맥북 목록에 보이는 이름)** 입력칸(기본값 `MacBLE Keyboard`)에 이름을 넣고 **이름 저장** 을 누릅니다.
+  - `BluetoothAdapter.setName(name)` 이 호출되고 결과(`true/false`, SecurityException)를 로그와 상태 줄에 표시합니다.
+  - **폰 전체의 블루투스 기기 이름이 바뀝니다.** (다른 기기와의 블루투스 이름도 함께 바뀜)
+  - 이름은 UTF-8 최대 248바이트까지입니다. HID SDP 레코드 이름은 같은 값을 50바이트로 잘라 등록합니다.
+- 앱 첫 실행(저장된 이름이 없을 때)에는 `MacBLE Keyboard` 로 한 번 자동 설정합니다.
+- 맥북에 이미 페어링해 둔 기록이 있으면, 이름을 바꾼 뒤 맥북 Bluetooth 목록에서 기존 기기를 지우고 다시 페어링해야 새 이름이 반영됩니다.
+
+### 3) 화면 켜짐 유지
+
+- HID 나 Slack 이 켜져 있는 동안 앱 화면이 꺼지지 않도록 `FLAG_KEEP_SCREEN_ON` 을 적용합니다(토글, 기본 ON).
+- 꺼 두어도 포그라운드 서비스의 수신·HID 등록은 그대로 동작합니다.
+
+### 4) Slack Socket Mode 수신 (선택)
 
 Slack 앱 설정이 필요합니다.
 
@@ -72,9 +128,21 @@ Slack 앱 설정이 필요합니다.
 ### HID 키보드 (`HidKeyboardManager.kt`, `HidKeyMap.kt`)
 
 - `BluetoothProfile.HID_DEVICE` 프록시 획득 → `registerApp(sdp, …)` →
-  호스트 연결 콜백(`onConnectionStateChanged`) → `sendReport(device, 0, 8바이트)`
+  호스트 연결 콜백(`onConnectionStateChanged`) 또는 폰의 `connect(bondedDevice)` → `sendReport(device, 0, 8바이트)`
 - 표준 USB HID 부트 키보드 리포트 디스크립터 등록 (입력 8바이트: Modifier, Reserved, Key1~Key6, LED 출력 1바이트)
-- Subclass: `SUBCLASS1_KEYBOARD`, SDP 이름: `MacBLE Keyboard`
+- Subclass: `SUBCLASS1_KEYBOARD`, SDP 이름: 기본 `MacBLE Keyboard` (앱에서 바꾼 블루투스 이름을 50바이트로 잘라 사용)
+- **페어링된 기기 연결** (v0.2.1): `adapter.bondedDevices` 목록 → `connect(device)` / `disconnect(device)`
+  - `SecurityException`, `connect()` 의 `false` 반환을 모두 처리해 로그·상태에 표시
+- **자동 재연결** (v0.2.1): `STATE_DISCONNECTED` / `onVirtualCableUnplug` 이벤트에서 마지막으로 연결(또는 연결 시도)했던 기기로
+  4초(`RECONNECT_DELAY_MS`) 간격 최대 10회(`RECONNECT_MAX_ATTEMPTS`) `connect()` 재시도. `STATE_CONNECTED` 를 받거나
+  HID 중지·수동 해제하면 멈춥니다. 현재 시도 횟수를 `HidUiState.reconnectAttempt` 로 화면에 표시.
+- **연결 진단 로그** (v0.2.1): `onConnectionStateChanged` 의 `연결 중 / 연결됨 / 해제 중 / 해제됨` 을 로그에 기록.
+  해제 시 해제 경로(`onConnectionStateChanged` vs `onVirtualCableUnplug`), 본딩 상태, 기기 타입, 어댑터 상태,
+  HID 프로필 상태, 연결 유지 시간을 한 줄로 남깁니다.
+  Android 11 의 공개 API 는 스택의 해제 사유 코드를 주지 않으므로, 사유 코드가 필요하면
+  `adb logcat -d | grep -iE "bta_hd|BluetoothHidDevice"` 로 스택 로그를 확인하세요.
+- **블루투스 이름** (v0.2.1): `BluetoothAdapter.setName(name)` — 최대 248바이트(UTF-8), Bluetooth 가 `STATE_ON` 이어야 성공.
+  앱 첫 실행(저장값 없음) 때 `MacBLE Keyboard` 로 한 번 자동 설정합니다.
 - 키 전송: key down 보고서 → 24ms → key up(모두 0) 보고서 → 12ms + 키 간 8ms 간격 (맥북 키 유실 방지)
 - 매핑: US 배열 ASCII(영문 대/소문자, 숫자, 기호, 공백, Tab, Enter, Backspace, Esc),
   단축키 파서(`CMD+K`, `CMD+SPACE`, `CTRL+C`, `CMD+SHIFT+Z`, `OPT+LEFT`, `F1`~`F12` 등)
@@ -91,22 +159,35 @@ Slack 앱 설정이 필요합니다.
 
 ### 권한
 
-- Android 12 (API 31) 이상: `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` 런타임 요청
+- Android 12 (API 31) 이상: `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` 런타임 요청 (`setName`·`getName`·`connect`·`disconnect`·`bondedDevices` 에 필요)
 - Android 13 (API 33) 이상: `POST_NOTIFICATIONS` 런타임 요청
 - Android 11 (API 30) 이하: `BLUETOOTH`, `BLUETOOTH_ADMIN` (설치 시 부여, 런타임 요청 없음)
 - `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `INTERNET`
+
+## 서명과 업데이트
+
+- 릴리스 자산 이름
+  - `macble-debug.apk` — 고정 파일명. `https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk` 가 항상 최신 릴리스를 가리킵니다.
+  - `macble-v<버전>-debug.apk` — 버전 이름 자산.
+- v0.2.1 부터 릴리스 APK 는 **저장소 밖에 보관한 고정 서명 키**(RSA 2048, alias `macble`, 10000일 유효)로 재서명해서 올립니다.
+  키스토어와 암호는 이 저장소에 없습니다. 같은 인증서로 서명되므로 다음 버전부터는 `adb install -r` 로 덮어쓰기 업데이트가 됩니다.
+- v0.2.1 서명자 인증서 SHA-256:
+  `E6:C8:35:9A:63:30:B0:93:CC:EF:8A:ED:A5:A7:96:47:51:A4:B7:CF:22:C4:33:FB:BF:74:CC:82:5A:CF:80:14`
+- v0.2.0 은 임시 디버그 키 서명이라 v0.2.1 로 올릴 때 한 번은 기존 앱 제거 후 설치해야 합니다(위 "폰에 설치하기" 5번).
 
 ## 빌드 (GitHub Actions)
 
 워크플로: `.github/workflows/build.yml`
 
-- `main` push: 단위 테스트 → debug APK 빌드 → 워크플로 artifact 업로드(릴리스 없음)
+- `main` push: debug APK 빌드 → 워크플로 artifact 업로드(릴리스 없음)
 - `v*` 태그 push: 빌드 후 **GitHub Release** 생성 + `macble-<태그>-debug.apk` 자산 첨부
 - 수동 실행(`workflow_dispatch`)의 `release_tag` 입력으로도 릴리스 생성 가능
+- 고정 서명: CI 가 만든 APK 를 내려받아 고정 키스토어로 `apksigner sign` 재서명한 뒤
+  `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -119,18 +200,19 @@ git push origin v0.2.0
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
+- versionName `0.2.1` / versionCode `3`
 
 ## 폴더 구조
 
 ```
 app/src/main/java/com/hoonyplus/macble/
-  MainActivity.kt          화면(Compose): 상태, 수동 테스트, Slack 설정, 로그
+  MainActivity.kt          화면(Compose): 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 수동 테스트, Slack 설정, 로그
   MacBleApp.kt             Application + AppContainer (HID/Slack/설정/로그 공유)
-  HidKeyboardManager.kt    BluetoothHidDevice 등록·연결·전송
+  HidKeyboardManager.kt    BluetoothHidDevice 등록·연결(connect/disconnect/자동 재연결)·진단 로그·블루투스 이름
   HidKeyMap.kt             US 배열 HID 키 매핑, 단축키 파서, 리포트 생성
   SlackSocketManager.kt    apps.connections.open + WebSocket + 이벤트 처리
   MacBleService.kt         Foreground Service (connectedDevice)
-  AppPrefs.kt              Slack 설정 저장 (SharedPreferences)
+  AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름)
   LogStore.kt              화면 로그 (최근 300줄)
 app/src/test/java/com/hoonyplus/macble/HidKeyMapTest.kt  키 매핑 단위 테스트
 legacy/mac_server.py       (레거시) Android 8 BLE GATT 서버 — 지금은 불필요
@@ -140,12 +222,19 @@ s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Window
 
 ## 문제 해결
 
+- **맥북에서 "연결"을 눌렀더니 잠깐 `연결됨`/`연결 중` 이 보였다가 바로 `연결 안 됨` 으로 돌아감**:
+  맥북(호스트)이 건 연결을 폰이 받는 이벤트(`onConnectionStateChanged`)는 도달하지만 몇 초 안에 해제되는 경우입니다.
+  앱의 **페어링된 기기** 목록에서 그 MacBook의 **연결** 을 탭해 폰 쪽에서 `connect()` 를 걸어 보세요.
+  그래도 끊기면 한 번 더 재시도(자동 재연결 최대 10회)되고, 로그의 `해제 진단[...]` 줄에 본딩 상태·유지 시간이 남습니다.
+  스택의 정확한 사유 코드는 공개 API 에 없으므로 필요하면 맥북에서 `adb logcat -d | grep -iE "bta_hd|BluetoothHidDevice"` 로 확인하세요.
 - **`HID 앱 등록 요청이 거부되었습니다`**: 블루투스가 켜져 있는지 확인 후 다시 **HID 시작**.
   앱 권한(블루투스)을 거부했다면 시스템 설정 → 앱 → MacBLE → 권한에서 허용하세요.
 - **맥북 블루투스 목록에 폰이 안 보임**: **폰 검색 가능하게** 를 누른 뒤 300초 안에 맥북에서 검색하세요.
   이미 예전에 페어링한 기록이 있으면 맥북/폰 양쪽에서 기존 페어링을 지우고 다시 연결하세요.
+- **맥북 목록에 `Samsung Galaxy S7` 로만 보임**: 앱의 **블루투스 이름** 에서 `MacBLE Keyboard` 로 저장한 뒤,
+  맥북에서 기존 기기를 지우고 다시 페어링하세요. 첫 실행 때는 자동으로 한 번 설정됩니다.
 - **키가 일부 안 들어감**: 맥북 입력 소스가 영문(ABC)인지 확인하세요. 한글 입력 소스에서는 다른 글자가 되거나 무시됩니다.
-- **Slack 이벤트가 안 옴**: 
+- **Slack 이벤트가 안 옴**:
   - App-Level Token 이 `xapp-` 로 시작하고 `connections:write` 스코프가 있는지
   - Channel ID 가 `C…` 로 시작하는지, 봇이 그 채널에 초대돼 있는지
   - 앱이 **Socket Mode** 가 켜진 Slack 앱인지 확인하세요.

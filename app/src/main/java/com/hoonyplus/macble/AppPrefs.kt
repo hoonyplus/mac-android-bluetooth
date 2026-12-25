@@ -34,11 +34,39 @@ class AppPrefs(context: Context) {
             .apply()
     }
 
+    /** HID/Slack 이 켜진 동안 화면 켜짐 유지(FLAG_KEEP_SCREEN_ON) 옵션. 기본 ON. */
+    fun loadKeepScreenOn(): Boolean = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true)
+
+    fun saveKeepScreenOn(enabled: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_KEEP_SCREEN_ON, enabled)
+            .apply()
+    }
+
+    /** 폰의 블루투스 어댑터 이름(전체 기기 이름). 저장값이 없으면 기본값 "MacBLE Keyboard". */
+    fun loadBluetoothName(): String =
+        prefs.getString(KEY_BLUETOOTH_NAME, "").orEmpty().ifBlank { DEFAULT_BLUETOOTH_NAME }
+
+    /** 사용자가 한 번이라도 이름을 저장했는지 — 첫 실행 자동 설정 여부 판단용. */
+    fun hasBluetoothName(): Boolean = prefs.contains(KEY_BLUETOOTH_NAME)
+
+    fun saveBluetoothName(name: String) {
+        prefs.edit()
+            .putString(KEY_BLUETOOTH_NAME, name.trim())
+            .apply()
+    }
+
     companion object {
+        /** 블루투스 어댑터 이름 기본값 — 맥북 Bluetooth 목록에 키보드 이름처럼 보이게. */
+        const val DEFAULT_BLUETOOTH_NAME = "MacBLE Keyboard"
+
+        /** SharedPreferences 파일명: /data/data/com.hoonyplus.macble/shared_prefs/macble_prefs.xml */
         private const val PREFS_NAME = "macble_prefs"
         private const val KEY_APP_TOKEN = "slack_app_token"
         private const val KEY_BOT_TOKEN = "slack_bot_token"
         private const val KEY_CHANNEL_ID = "slack_channel_id"
         private const val KEY_AUTO_ENTER = "slack_auto_enter"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_BLUETOOTH_NAME = "bluetooth_name"
     }
 }

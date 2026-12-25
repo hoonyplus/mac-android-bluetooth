@@ -8,8 +8,10 @@ import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,23 +85,43 @@ data class HidUiState(
     val state: HidState = HidState.STOPPED,
     val deviceName: String? = null,
     val deviceAddress: String? = null,
-    val message: String = "꺼짐"
+    val message: String = "꺼짐",
+    /** 자동 재연결 시도 중이면 현재 시도 번호(1부터), 아니면 0. */
+    val reconnectAttempt: Int = 0,
+    val reconnectMaxAttempts: Int = HidKeyboardManager.RECONNECT_MAX_ATTEMPTS
 ) {
     val isRegistered: Boolean
         get() = state == HidState.WAITING_PAIRING || state == HidState.CONNECTED
 
     val isConnected: Boolean
         get() = state == HidState.CONNECTED
+
+    val isReconnecting: Boolean
+        get() = reconnectAttempt > 0
 }
+
+/** 폰에 페어링(본딩)된 기기 — 화면의 '페어링된 기기' 목록에 표시한다. */
+data class BondedDeviceInfo(
+    val name: String,
+    val address: String
+)
 
 /**
  * 순정 블루투스 HID 키보드 (BluetoothHidDevice, API 28+).
  * 맥북에 아무 프로그램도 설치하지 않고, 폰이 블루투스 키보드로 동작한다.
  *
  * 흐름: BluetoothProfile.HID_DEVICE 프록시 획득 → registerApp() →
- *       호스트(MacBook) 연결 대기 → sendReport() 로 8바이트 키 보고서 전송.
+ *       (맥북에서 연결) 또는 폰에서 connect(bondedDevice) → sendReport() 로 8바이트 키 보고서 전송.
+ *
+ * v0.2.1: 폰 쪽 connect()/disconnect() 버튼, 끊기면 4초 간격 최대 10회 자동 재연결,
+ *         onConnectionStateChanged 진단 로그(연결 중/연결됨/해제 중/해제됨).
  */
-class HidKeyboardManager(context: Context, private val logs: LogStore) {
+class HidKeyboardManager(
+    context: Context,
+    private val logs: LogStore,
+    /** registerApp() 의 SDP 레코드 이름으로 쓸 표시 이름(기본 HidDescriptor.DEVICE_NAME). */
+    private val deviceNameProvider: () -> String = { HidDescriptor.DEVICE_NAME }
+) {
 
     private val appContext = context.applicationContext
     private val adapter: BluetoothAdapter? =
@@ -107,6 +129,12 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
 
     private val _state = MutableStateFlow(HidUiState())
     val state = _state.asStateFlow()
+
+    private val _bondedDevices = MutableStateFlow<List<BondedDeviceInfo>>(emptyList())
+    val bondedDevices = _bondedDevices.asStateFlow()
+
+    private val _adapterNameMessage = MutableStateFlow("")
+    val adapterNameMessage = _adapterNameMessage.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendMutex = Mutex()
@@ -116,6 +144,18 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
     @Volatile private var proxy: BluetoothHidDevice? = null
     @Volatile private var registered = false
     @Volatile private var connectedDevice: BluetoothDevice? = null
+
+    /**
+     * 마지막으로 연결됐거나 연결 시도(CONNECTING)가 들어온 기기의 주소.
+     * 이 기기가 끊기면 자동 재연결을 건다. 사용자가 '연결 해제'를 누르거나 HID 를 중지하면 지운다.
+     */
+    @Volatile private var lastDeviceAddress: String? = null
+
+    private val reconnectLock = Any()
+    private var reconnectJob: Job? = null
+
+    /** 연결이 시작된 시각(elapsedRealtime). 해제 진단 로그에 유지 시간을 적기 위해 쓴다. */
+    @Volatile private var connectedAtMs = 0L
 
     fun isBluetoothEnabled(): Boolean = try {
         adapter?.isEnabled == true
@@ -137,6 +177,7 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
             return
         }
         wantRunning = true
+        refreshBondedDevices()
         val existing = proxy
         if (existing != null) {
             registerWithProxy(existing)
@@ -159,10 +200,13 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
         }
     }
 
-    /** HID 앱 등록을 해제하고 프로필 프록시를 반납한다. */
+    /** HID 앱 등록을 해제하고 프로필 프록시를 반납한다. 자동 재연결도 멈춘다. */
     @SuppressLint("MissingPermission")
     fun stop() {
         wantRunning = false
+        cancelReconnect(resetUi = true)
+        lastDeviceAddress = null
+        connectedAtMs = 0L
         val p = proxy
         registered = false
         connectedDevice = null
@@ -190,6 +234,9 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
 
         override fun onServiceDisconnected(profile: Int) {
             if (profile != BluetoothProfile.HID_DEVICE) return
+            cancelReconnect(resetUi = true)
+            lastDeviceAddress = null
+            connectedAtMs = 0L
             proxy = null
             registered = false
             connectedDevice = null
@@ -205,8 +252,9 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
     private fun registerWithProxy(p: BluetoothHidDevice) {
         if (registered) return
         updateState(HidUiState(HidState.REGISTERING, message = "HID 키보드 등록 중..."))
+        val sdpName = sdpNameFor(deviceNameProvider())
         val sdp = BluetoothHidDeviceAppSdpSettings(
-            HidDescriptor.DEVICE_NAME,
+            sdpName,
             HidDescriptor.DESCRIPTION,
             HidDescriptor.PROVIDER,
             BluetoothHidDevice.SUBCLASS1_KEYBOARD,
@@ -226,24 +274,301 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
             updateState(HidUiState(HidState.ERROR, message = "HID 앱 등록 요청이 거부되었습니다"))
             logs.add("HID", "registerApp() 이 false 를 반환했습니다")
         } else {
-            logs.add("HID", "HID 앱 등록 요청 (${HidDescriptor.DEVICE_NAME})")
+            logs.add("HID", "HID 앱 등록 요청 (SDP 이름: $sdpName)")
         }
     }
+
+    // ── 블루투스 이름 설정 ───────────────────────────────────────
+
+    /**
+     * 폰 전체의 블루투스 어댑터 이름을 바꾼다(BluetoothAdapter.setName).
+     * 이 이름은 원격 블루투스 기기(맥북)에 보이는 이름이다. 결과를 로그와 상태 메시지로 남긴다.
+     */
+    fun setAdapterName(name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            reportAdapterName("이름이 비어 있어 바꾸지 않았습니다", "블루투스 이름이 비어 있어 바꾸지 않았습니다")
+            return false
+        }
+        val byteLength = trimmed.toByteArray(Charsets.UTF_8).size
+        if (byteLength > MAX_BLUETOOTH_NAME_BYTES) {
+            reportAdapterName(
+                "이름이 너무 깁니다(${byteLength}바이트) — 최대 ${MAX_BLUETOOTH_NAME_BYTES}바이트(UTF-8, 한글은 글자당 3바이트)입니다",
+                "블루투스 이름이 너무 깁니다: ${byteLength}바이트 (최대 ${MAX_BLUETOOTH_NAME_BYTES})"
+            )
+            return false
+        }
+        val a = adapter
+        if (a == null) {
+            reportAdapterName("이 기기에서 블루투스를 찾지 못했습니다", "블루투스 어댑터를 찾지 못해 이름을 바꾸지 못했습니다")
+            return false
+        }
+        val ok = try {
+            a.setName(trimmed)
+        } catch (e: SecurityException) {
+            reportAdapterName(
+                "권한이 없어 이름을 바꾸지 못했습니다 (BLUETOOTH_ADMIN/BLUETOOTH_CONNECT)",
+                "블루투스 이름 변경 권한이 없습니다 — setName(\"$trimmed\") SecurityException"
+            )
+            return false
+        } catch (e: Exception) {
+            reportAdapterName("이름 변경 오류: ${e.message}", "블루투스 이름 변경 오류: ${e.message}")
+            return false
+        }
+        val currentName = try {
+            a.name
+        } catch (_: SecurityException) {
+            null
+        }
+        if (ok) {
+            reportAdapterName(
+                "이름 변경됨: \"${currentName ?: trimmed}\" (setName=true)",
+                "블루투스 이름 변경 setName(\"$trimmed\") → true, 현재 어댑터 이름: \"${currentName ?: "?"}\""
+            )
+        } else {
+            reportAdapterName(
+                "이름 변경 실패(setName=false) — 블루투스가 켜져 있는지 확인하세요",
+                "블루투스 이름 변경 setName(\"$trimmed\") → false (블루투스가 STATE_ON 이 아니거나 거부됨)"
+            )
+        }
+        return ok
+    }
+
+    private fun reportAdapterName(status: String, log: String) {
+        _adapterNameMessage.value = status
+        logs.add("HID", log)
+    }
+
+    /** SDP 레코드 이름은 최대 50바이트(UTF-8)이므로 넘치지 않게 자른다. */
+    private fun sdpNameFor(raw: String): String {
+        val base = raw.trim().ifEmpty { HidDescriptor.DEVICE_NAME }
+        var bytes = 0
+        val sb = StringBuilder()
+        for (ch in base) {
+            val len = ch.toString().toByteArray(Charsets.UTF_8).size
+            if (bytes + len > MAX_SDP_NAME_BYTES) break
+            sb.append(ch)
+            bytes += len
+        }
+        return sb.toString().ifEmpty { HidDescriptor.DEVICE_NAME }
+    }
+
+    // ── 페어링된 기기 목록 / 수동 연결·해제 ──────────────────────────
+
+    /** 폰에 페어링(본딩)된 기기 목록을 다시 읽는다. */
+    @SuppressLint("MissingPermission")
+    fun refreshBondedDevices() {
+        val list = try {
+            adapter?.bondedDevices?.map {
+                BondedDeviceInfo(name = safeName(it), address = it.address)
+            }.orEmpty()
+        } catch (e: SecurityException) {
+            logs.add("HID", "블루투스 권한이 없어 페어링된 기기 목록을 읽지 못했습니다")
+            emptyList()
+        }
+        _bondedDevices.value = list.sortedBy { it.name.lowercase() }
+    }
+
+    /**
+     * 화면의 '연결' 버튼 — 폰(HID Device) 쪽에서 BluetoothHidDevice.connect(device) 로 연결을 건다.
+     * 맥북(호스트)이 먼저 건 연결이 곧바로 끊기는 경우 이 경로로 연결하면 유지되는 경우가 많다.
+     */
+    fun connect(address: String): Boolean {
+        cancelReconnect(resetUi = true)
+        lastDeviceAddress = address
+        val ok = requestConnect(address)
+        if (!ok && lastDeviceAddress == address) {
+            // 호출 자체가 거부(false/예외)된 수동 연결은 자동 재연결 대상으로 남기지 않는다.
+            lastDeviceAddress = null
+        }
+        return ok
+    }
+
+    /** 화면의 '연결 해제' 버튼 — 자동 재연결 없이 끊는다. */
+    @SuppressLint("MissingPermission")
+    fun disconnect(address: String): Boolean {
+        if (lastDeviceAddress == address) lastDeviceAddress = null
+        cancelReconnect(resetUi = true)
+        val p = proxy
+        if (p == null) {
+            logs.add("HID", "HID 프로필이 준비되지 않아 연결을 해제하지 못했습니다")
+            return false
+        }
+        val device = remoteDevice(address)
+        if (device == null) {
+            logs.add("HID", "기기 주소를 해석하지 못했습니다: $address")
+            return false
+        }
+        val name = safeName(device)
+        val ok = try {
+            p.disconnect(device)
+        } catch (e: SecurityException) {
+            logs.add("HID", "블루투스 권한이 없어 disconnect($name) 를 호출하지 못했습니다")
+            false
+        } catch (e: Exception) {
+            logs.add("HID", "disconnect($name) 오류: ${e.message}")
+            false
+        }
+        logs.add("HID", "disconnect($name) 요청 → $ok")
+        if (ok) {
+            if (connectedDevice?.address == address) connectedDevice = null
+            val current = _state.value
+            updateState(
+                current.copy(
+                    state = if (current.state == HidState.CONNECTED) HidState.WAITING_PAIRING else current.state,
+                    deviceName = null,
+                    deviceAddress = null,
+                    message = "$name 연결 해제 요청",
+                    reconnectAttempt = 0
+                )
+            )
+        }
+        return ok
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestConnect(address: String): Boolean {
+        val p = proxy
+        if (p == null || !registered) {
+            logs.add("HID", "HID 프로필이 준비되지 않아 connect() 를 호출하지 못했습니다")
+            updateState(_state.value.copy(message = "HID 등록이 끝난 뒤 연결하세요"))
+            return false
+        }
+        val device = remoteDevice(address)
+        if (device == null) {
+            logs.add("HID", "기기 주소를 해석하지 못했습니다: $address")
+            return false
+        }
+        val name = safeName(device)
+        val ok = try {
+            p.connect(device)
+        } catch (e: SecurityException) {
+            logs.add("HID", "블루투스 권한이 없어 connect($name) 를 호출하지 못했습니다")
+            updateState(_state.value.copy(message = "블루투스 권한이 없어 연결할 수 없습니다"))
+            return false
+        } catch (e: Exception) {
+            logs.add("HID", "connect($name) 오류: ${e.message}")
+            updateState(_state.value.copy(message = "connect() 오류: ${e.message}"))
+            return false
+        }
+        if (ok) {
+            logs.add("HID", "connect($name) 요청 → true (연결을 기다리는 중)")
+            val current = _state.value
+            updateState(
+                current.copy(
+                    state = if (current.state == HidState.CONNECTED) HidState.CONNECTED else HidState.WAITING_PAIRING,
+                    message = "$name 연결 요청 중..."
+                )
+            )
+        } else {
+            logs.add("HID", "connect($name) → false (거부됨) — 페어링 상태를 확인하세요")
+            updateState(_state.value.copy(message = "$name 연결 요청 거부(false)"))
+        }
+        return ok
+    }
+
+    // ── 자동 재연결 ────────────────────────────────────────────────
+
+    /**
+     * 끊긴 기기로 4초 간격 최대 10회 connect() 를 다시 건다.
+     * 이미 시도 중이거나 HID 가 꺼져 있으면 아무 것도 하지 않는다.
+     */
+    private fun startAutoReconnect(address: String) {
+        if (!wantRunning) return
+        synchronized(reconnectLock) {
+            if (reconnectJob?.isActive == true) return
+            reconnectJob = scope.launch {
+                var connected = false
+                for (attempt in 1..RECONNECT_MAX_ATTEMPTS) {
+                    if (!wantRunning || lastDeviceAddress != address) break
+                    if (connectedDevice?.address == address) {
+                        connected = true
+                        break
+                    }
+                    updateState(
+                        HidUiState(
+                            state = HidState.WAITING_PAIRING,
+                            message = "자동 재연결 준비 ${attempt}/${RECONNECT_MAX_ATTEMPTS} — ${RECONNECT_DELAY_MS / 1000}초 후 connect()",
+                            reconnectAttempt = attempt,
+                            reconnectMaxAttempts = RECONNECT_MAX_ATTEMPTS
+                        )
+                    )
+                    delay(RECONNECT_DELAY_MS)
+                    if (!wantRunning || lastDeviceAddress != address) break
+                    if (connectedDevice?.address == address) {
+                        connected = true
+                        break
+                    }
+                    logs.add("HID", "자동 재연결 시도 ${attempt}/${RECONNECT_MAX_ATTEMPTS}")
+                    val requested = requestConnect(address)
+                    if (requested) {
+                        // connect() 결과는 콜백으로 비동기로 온다 — 최대 6초 기다린다.
+                        var waited = 0L
+                        while (waited < RECONNECT_WAIT_MS) {
+                            delay(200)
+                            waited += 200
+                            if (!wantRunning || lastDeviceAddress != address) break
+                            if (connectedDevice?.address == address) {
+                                connected = true
+                                break
+                            }
+                        }
+                    }
+                    if (connected) break
+                }
+                if (connected) {
+                    logs.add("HID", "자동 재연결 성공")
+                } else if (wantRunning && lastDeviceAddress == address) {
+                    logs.add("HID", "자동 재연결 ${RECONNECT_MAX_ATTEMPTS}회 시도 후 중지 — 페어링된 기기 목록에서 직접 연결하세요")
+                    updateState(
+                        HidUiState(
+                            state = HidState.WAITING_PAIRING,
+                            message = "자동 재연결 ${RECONNECT_MAX_ATTEMPTS}회 시도 후 중지 — 페어링된 기기 목록에서 직접 연결하세요",
+                            reconnectAttempt = 0,
+                            reconnectMaxAttempts = RECONNECT_MAX_ATTEMPTS
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun cancelReconnect(resetUi: Boolean) {
+        val job = synchronized(reconnectLock) {
+            val j = reconnectJob
+            reconnectJob = null
+            j
+        }
+        job?.cancel()
+        if (resetUi) {
+            val current = _state.value
+            if (current.reconnectAttempt != 0) {
+                _state.value = current.copy(reconnectAttempt = 0)
+            }
+        }
+    }
+
+    // ── 호스트(BluetoothHidDevice) 콜백 ─────────────────────────────
 
     private val hidCallback = object : BluetoothHidDevice.Callback() {
         @SuppressLint("MissingPermission")
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             this@HidKeyboardManager.registered = registered
             if (registered) {
+                refreshBondedDevices()
                 if (pluggedDevice != null) {
+                    cancelReconnect(resetUi = false)
                     connectedDevice = pluggedDevice
+                    lastDeviceAddress = pluggedDevice.address
                     markConnected(pluggedDevice)
                 } else {
                     updateState(HidUiState(HidState.WAITING_PAIRING, message = "HID 등록 완료 — MacBook 연결을 기다리는 중"))
-                    logs.add("HID", "HID 앱 등록됨 — MacBook 시스템 설정 > 블루투스에서 이 폰을 연결하세요")
+                    logs.add("HID", "HID 앱 등록됨 — 페어링된 기기 목록에서 MacBook을 눌러 연결하거나, MacBook 시스템 설정 > 블루투스에서 이 폰을 연결하세요")
                 }
             } else {
+                cancelReconnect(resetUi = true)
                 connectedDevice = null
+                lastDeviceAddress = null
                 if (wantRunning) {
                     updateState(HidUiState(HidState.WAITING_PROXY, message = "HID 등록이 해제됨 — 다시 시작하세요"))
                     wantRunning = false
@@ -254,23 +579,39 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
         }
 
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
+            val name = safeName(device)
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    if (wantRunning) lastDeviceAddress = device.address
+                    if (connectedAtMs == 0L) connectedAtMs = SystemClock.elapsedRealtime()
+                    cancelReconnect(resetUi = false)
                     connectedDevice = device
                     markConnected(device)
                 }
-                BluetoothProfile.STATE_DISCONNECTED -> {
-                    if (connectedDevice === device) connectedDevice = null
-                    if (wantRunning) {
-                        updateState(HidUiState(HidState.WAITING_PAIRING, message = "연결 해제됨 — MacBook에서 다시 연결하세요"))
-                        logs.add("HID", "MacBook 연결 해제됨 (${safeName(device)})")
-                    }
-                }
                 BluetoothProfile.STATE_CONNECTING -> {
-                    updateState(HidUiState(HidState.WAITING_PAIRING, message = "${safeName(device)} 연결 중..."))
+                    // 맥북이 먼저 걸어온 연결도 여기로 들어온다. 곧바로 끊겨도 폰에서 다시 걸 수 있게 주소를 기억한다.
+                    if (wantRunning) lastDeviceAddress = device.address
+                    connectedAtMs = SystemClock.elapsedRealtime()
+                    logs.add("HID", "연결 상태: 연결 중 ($name, ${device.address})")
+                    updateState(
+                        _state.value.copy(
+                            state = HidState.WAITING_PAIRING,
+                            message = "$name 연결 중..."
+                        )
+                    )
                 }
                 BluetoothProfile.STATE_DISCONNECTING -> {
-                    updateState(HidUiState(HidState.WAITING_PAIRING, message = "${safeName(device)} 연결 해제 중..."))
+                    logs.add("HID", "연결 상태: 해제 중 ($name)")
+                    updateState(
+                        _state.value.copy(
+                            state = HidState.WAITING_PAIRING,
+                            message = "$name 연결 해제 중..."
+                        )
+                    )
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    logs.add("HID", "연결 상태: 해제됨 ($name, ${device.address})")
+                    handleDisconnected(device, "onConnectionStateChanged")
                 }
             }
         }
@@ -306,12 +647,87 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
         }
 
         override fun onVirtualCableUnplug(device: BluetoothDevice) {
-            if (connectedDevice === device) connectedDevice = null
-            if (wantRunning) {
-                updateState(HidUiState(HidState.WAITING_PAIRING, message = "MacBook과의 연결이 해제됨 — 다시 연결하세요"))
-                logs.add("HID", "가상 케이블 해제 (${safeName(device)})")
-            }
+            logs.add("HID", "가상 케이블 해제 (${safeName(device)})")
+            handleDisconnected(device, "onVirtualCableUnplug")
         }
+    }
+
+    /** STATE_DISCONNECTED / onVirtualCableUnplug 공통 처리. */
+    private fun handleDisconnected(device: BluetoothDevice, source: String) {
+        val address = device.address
+        val name = safeName(device)
+        if (connectedDevice?.address == address) connectedDevice = null
+        val diagnostics = disconnectDiagnostics(device, source)
+        connectedAtMs = 0L
+        logs.add("HID", diagnostics)
+        if (!wantRunning) return
+        if (lastDeviceAddress == address) {
+            updateState(
+                HidUiState(
+                    state = HidState.WAITING_PAIRING,
+                    message = "$name 연결 해제됨 — 자동 재연결 시도 (최대 ${RECONNECT_MAX_ATTEMPTS}회)"
+                )
+            )
+            startAutoReconnect(address)
+        } else {
+            updateState(
+                HidUiState(
+                    state = HidState.WAITING_PAIRING,
+                    message = "연결 해제됨 — 페어링된 기기 목록에서 다시 연결하세요"
+                )
+            )
+        }
+    }
+
+    /**
+     * STATE_DISCONNECTED / onVirtualCableUnplug 순간의 진단 정보를 한 줄로 만든다.
+     * Android 11 의 공개 API(BluetoothHidDevice.Callback.onConnectionStateChanged(device, state), 
+     * ACTION_CONNECTION_STATE_CHANGED 방송)에는 스택의 해제 사유 코드가 전달되지 않으므로,
+     * 공개 API 로 알 수 있는 값(본딩 상태·기기 타입·어댑터 상태·HID 프로필 상태·유지 시간)과 해제 경로를 남긴다.
+     * 스택 사유 코드가 필요하면 adb logcat 의 bta_hd / BluetoothHidDevice 로그를 봐야 한다.
+     */
+    @SuppressLint("MissingPermission")
+    private fun disconnectDiagnostics(device: BluetoothDevice, source: String): String {
+        val bond = try {
+            when (device.bondState) {
+                BluetoothDevice.BOND_BONDED -> "BONDED(12)"
+                BluetoothDevice.BOND_BONDING -> "BONDING(11)"
+                BluetoothDevice.BOND_NONE -> "NONE(10)"
+                else -> device.bondState.toString()
+            }
+        } catch (_: SecurityException) {
+            "?"
+        }
+        val type = try {
+            when (device.type) {
+                BluetoothDevice.DEVICE_TYPE_CLASSIC -> "CLASSIC(1)"
+                BluetoothDevice.DEVICE_TYPE_LE -> "LE(2)"
+                BluetoothDevice.DEVICE_TYPE_DUAL -> "DUAL(3)"
+                else -> "UNKNOWN(0)"
+            }
+        } catch (_: SecurityException) {
+            "?"
+        }
+        val adapterOn = try {
+            adapter?.isEnabled == true
+        } catch (_: SecurityException) {
+            false
+        }
+        val profileState = try {
+            (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+                ?.getConnectionState(device, BluetoothProfile.HID_DEVICE)?.toString() ?: "?"
+        } catch (_: SecurityException) {
+            "?"
+        }
+        val heldMs = connectedAtMs.takeIf { it > 0L }?.let { SystemClock.elapsedRealtime() - it }
+        val guess = when {
+            bond == "NONE(10)" -> "본딩 해제됨 — 다시 페어링 필요"
+            !adapterOn -> "블루투스 꺼짐"
+            source == "onVirtualCableUnplug" -> "호스트가 HID 가상 케이블 해제"
+            else -> "호스트(맥북) 측에서 해제 — 스택 사유 코드는 공개 API 에 없음(adb logcat bta_hd 참고)"
+        }
+        return "해제 진단[$source]: $guess | bond=$bond, type=$type, adapterOn=$adapterOn, " +
+            "hidProfileState=$profileState, 유지시간=${heldMs?.let { "${it}ms" } ?: "?"}"
     }
 
     @SuppressLint("MissingPermission")
@@ -319,6 +735,14 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
         device.name ?: device.address
     } catch (_: SecurityException) {
         device.address
+    }
+
+    private fun remoteDevice(address: String): BluetoothDevice? = try {
+        adapter?.getRemoteDevice(address)
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun markConnected(device: BluetoothDevice) {
@@ -331,7 +755,7 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
                 message = "$name 연결됨"
             )
         )
-        logs.add("HID", "MacBook 연결됨: $name (${device.address})")
+        logs.add("HID", "연결 상태: 연결됨 — $name (${device.address})")
     }
 
     /** 문자열을 HID 키로 전송한다. 연결돼 있지 않으면 false. */
@@ -415,5 +839,22 @@ class HidKeyboardManager(context: Context, private val logs: LogStore) {
 
     private fun updateState(newState: HidUiState) {
         _state.value = newState
+    }
+
+    companion object {
+        /** BluetoothAdapter.setName() 이 받는 최대 길이(UTF-8 바이트) — Android 문서 기준. */
+        const val MAX_BLUETOOTH_NAME_BYTES = 248
+
+        /** BluetoothHidDeviceAppSdpSettings 의 name 최대 길이(UTF-8 바이트) — Android 문서 기준. */
+        const val MAX_SDP_NAME_BYTES = 50
+
+        /** 자동 재연결 최대 시도 횟수. */
+        const val RECONNECT_MAX_ATTEMPTS = 10
+
+        /** 자동 재연결 간격(3~5초). */
+        const val RECONNECT_DELAY_MS = 4_000L
+
+        /** connect() 호출 후 STATE_CONNECTED 콜백을 기다리는 최대 시간. */
+        const val RECONNECT_WAIT_MS = 6_000L
     }
 }
