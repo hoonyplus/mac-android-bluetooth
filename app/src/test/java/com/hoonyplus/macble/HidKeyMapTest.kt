@@ -73,4 +73,52 @@ class HidKeyMapTest {
         assertEquals(8, HidKeyMap.reportFor(0, 0).size)
         assertTrue(d.size > 40)
     }
+
+    @Test
+    fun descriptorDeclaresReportId1ForAppleHosts() {
+        assertEquals(1, HidDescriptor.REPORT_ID)
+        val d = HidDescriptor.REPORT_DESCRIPTOR
+        // Collection(Application) 바로 뒤에 Report ID 1 (0x85, 0x01)
+        assertEquals(0x85, d[6].toInt() and 0xFF)
+        assertEquals(0x01, d[7].toInt() and 0xFF)
+        // Report ID 글로벌 항목(0x85)은 디스크립터 전체에서 이 하나뿐
+        var count = 0
+        var i = 0
+        while (i < d.size - 1) {
+            if ((d[i].toInt() and 0xFF) == 0x85) {
+                count++
+                assertEquals(0x01, d[i + 1].toInt() and 0xFF)
+                i += 2
+            } else {
+                i++
+            }
+        }
+        assertEquals(1, count)
+        // LED Output(0x91)이 Key 입력(세 번째 0x81)보다 앞에 온다 — iOS 검증 디스크립터 순서
+        val firstOutput = d.indexOfFirst { (it.toInt() and 0xFF) == 0x91 }
+        val inputOpcodes = d.indices.filter { (d[it].toInt() and 0xFF) == 0x81 }
+        assertEquals(3, inputOpcodes.size)
+        assertTrue(firstOutput in 1 until inputOpcodes[2])
+        // Key 배열: Logical Maximum(0x25) 0x65, Usage Maximum(0x29) 0x65
+        val logicalMax65 = d.indices.count { (d[it].toInt() and 0xFF) == 0x25 && (d[it + 1].toInt() and 0xFF) == 0x65 }
+        val usageMax65 = d.indices.count { (d[it].toInt() and 0xFF) == 0x29 && (d[it + 1].toInt() and 0xFF) == 0x65 }
+        assertEquals(1, logicalMax65)
+        assertEquals(1, usageMax65)
+        // Report ID 제외 데이터 길이는 그대로 8바이트
+        assertEquals(8, HidDescriptor.REPORT_SIZE)
+        assertEquals(8, HidKeyMap.reportFor(0, 0).size)
+    }
+
+    @Test
+    fun sdpSubclassAndQosMatchReferenceValues() {
+        // HIDDeviceSubclass: SUBCLASS1_KEYBOARD = 0x40 (키보드 전용)
+        assertEquals(0x40, HidDescriptor.SDP_SUBCLASS.toInt() and 0xFF)
+        // AOSP CtsVerifier / macOS·iOS 검증 사례(hid-barcode-scanner) 표준 outQos 값
+        assertEquals(1, HidDescriptor.QOS_SERVICE_BEST_EFFORT) // SERVICE_BEST_EFFORT
+        assertEquals(800, HidDescriptor.QOS_TOKEN_RATE)
+        assertEquals(9, HidDescriptor.QOS_TOKEN_BUCKET_SIZE)
+        assertEquals(0, HidDescriptor.QOS_PEAK_BANDWIDTH)
+        assertEquals(11250, HidDescriptor.QOS_LATENCY)
+        assertEquals(-1, HidDescriptor.QOS_DELAY_VARIATION_MAX) // BluetoothHidDeviceAppQosSettings.MAX
+    }
 }

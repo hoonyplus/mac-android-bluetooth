@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHidDevice
+import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -28,9 +29,37 @@ object HidDescriptor {
     const val DESCRIPTION = "MacBLE Bluetooth HID Keyboard"
     const val PROVIDER = "hoonyplus / MacBLE"
 
-    /** 리포트 디스크립터에 Report ID 가 없으므로 0 을 쓴다. */
-    const val REPORT_ID = 0
+    /**
+     * 입력/출력 리포트의 Report ID.
+     * v0.2.4: Apple(iOS·macOS) HID 호스트는 Report ID 가 없는 디스크립터를 거부하거나 Report 모드 전환 직후 연결을 끊는다.
+     * 디스크립터에 `0x85, 0x01`(Report ID 1)을 선언하고 sendReport / replyReport 도 이 ID(1)를 쓴다.
+     */
+    const val REPORT_ID = 1
+
+    /** 입력 리포트 길이(Report ID 제외): Modifier 1 + Reserved 1 + Key 6 = 8바이트. */
     const val REPORT_SIZE = 8
+
+    /** LED 출력 리포트 길이(Report ID 제외): 1바이트. */
+    const val OUTPUT_REPORT_SIZE = 1
+
+    /**
+     * HID SDP HIDDeviceSubclass 값 = SUBCLASS1_KEYBOARD(0x40).
+     * 이 앱의 디스크립터는 키보드 단일 컬렉션이므로 마우스까지 표방하는 COMBO(0xC0)가 아니라 KEYBOARD(0x40)가 맞다
+     * (HID 스펙: CoD Minor Class 와 HIDDeviceSubclass 가 같아야 하며, 키보드 전용 검증 사례 hid-barcode-scanner 도 0x40 사용).
+     */
+    const val SDP_SUBCLASS: Byte = 0x40
+
+    /**
+     * L2CAP QoS 표준값 — AOSP CtsVerifier(BluetoothHidDeviceBinderTest/QosSettingsTest)와
+     * macOS·iOS 동작 사례(hid-barcode-scanner)가 쓰는 값:
+     * SERVICE_BEST_EFFORT(1), tokenRate=800, tokenBucketSize=9, peakBandwidth=0, latency=11250, delayVariation=MAX(-1).
+     */
+    const val QOS_SERVICE_BEST_EFFORT = 1
+    const val QOS_TOKEN_RATE = 800
+    const val QOS_TOKEN_BUCKET_SIZE = 9
+    const val QOS_PEAK_BANDWIDTH = 0
+    const val QOS_LATENCY = 11250
+    const val QOS_DELAY_VARIATION_MAX = -1
 
     // 맥북이 키를 놓치지 않도록 key down → key up 사이와 키 사이에 짧은 간격을 둔다.
     const val KEY_DOWN_MS = 24L
@@ -38,13 +67,16 @@ object HidDescriptor {
     const val KEY_GAP_MS = 8L
 
     /**
-     * 표준 USB HID 키보드 디스크립터 (입력 8바이트: Modifier, Reserved, Key1~Key6).
-     * LED 출력 리포트(1바이트)도 함께 정의한다.
+     * 표준 USB HID 키보드 디스크립터 (v0.2.4, Apple 호환).
+     * - Collection(Application) 바로 뒤에 Report ID 1 (`0x85, 0x01`).
+     * - 입력 8바이트: Modifier(8x1bit), Reserved(1x8bit), Key1~Key6(6x8bit, Logical/Usage Max 0x65).
+     * - LED 출력 1바이트(5x1bit + 3x1bit 패딩)를 Key 입력 앞에 둔다(iOS 검증 디스크립터 · btstack hid_keyboard_demo 순서).
      */
     val REPORT_DESCRIPTOR: ByteArray = bytes(
         0x05, 0x01,                    // Usage Page (Generic Desktop)
         0x09, 0x06,                    // Usage (Keyboard)
         0xA1, 0x01,                    // Collection (Application)
+        0x85, 0x01,                    //   Report ID (1)            -- v0.2.4: Apple HID 호스트 필수
         0x05, 0x07,                    //   Usage Page (Key Codes)
         0x19, 0xE0,                    //   Usage Minimum (Left Control)
         0x29, 0xE7,                    //   Usage Maximum (Right GUI)
@@ -56,14 +88,6 @@ object HidDescriptor {
         0x95, 0x01,                    //   Report Count (1)
         0x75, 0x08,                    //   Report Size (8)
         0x81, 0x01,                    //   Input (Constant)         -- Reserved 바이트
-        0x95, 0x06,                    //   Report Count (6)
-        0x75, 0x08,                    //   Report Size (8)
-        0x15, 0x00,                    //   Logical Minimum (0)
-        0x25, 0x65,                    //   Logical Maximum (101)
-        0x05, 0x07,                    //   Usage Page (Key Codes)
-        0x19, 0x00,                    //   Usage Minimum (0)
-        0x29, 0x65,                    //   Usage Maximum (101)
-        0x81, 0x00,                    //   Input (Data, Array)      -- Key1~Key6 (6바이트)
         0x05, 0x08,                    //   Usage Page (LEDs)
         0x19, 0x01,                    //   Usage Minimum (Num Lock)
         0x29, 0x05,                    //   Usage Maximum (Kana)
@@ -73,6 +97,14 @@ object HidDescriptor {
         0x95, 0x01,                    //   Report Count (1)
         0x75, 0x03,                    //   Report Size (3)
         0x91, 0x01,                    //   Output (Constant)        -- 패딩
+        0x95, 0x06,                    //   Report Count (6)
+        0x75, 0x08,                    //   Report Size (8)
+        0x15, 0x00,                    //   Logical Minimum (0)
+        0x25, 0x65,                    //   Logical Maximum (101)
+        0x05, 0x07,                    //   Usage Page (Key Codes)
+        0x19, 0x00,                    //   Usage Minimum (0)
+        0x29, 0x65,                    //   Usage Maximum (101)
+        0x81, 0x00,                    //   Input (Data, Array)      -- Key1~Key6 (6바이트)
         0xC0                           // End Collection
     )
 
@@ -257,11 +289,20 @@ class HidKeyboardManager(
             sdpName,
             HidDescriptor.DESCRIPTION,
             HidDescriptor.PROVIDER,
-            BluetoothHidDevice.SUBCLASS1_KEYBOARD,
+            HidDescriptor.SDP_SUBCLASS,   // SUBCLASS1_KEYBOARD(0x40)
             HidDescriptor.REPORT_DESCRIPTOR
         )
+        // v0.2.4: L2CAP QoS 표준값을 outQos 로 전달한다(예전에는 null). inQos 는 받지 않으므로 null.
+        val outQos = BluetoothHidDeviceAppQosSettings(
+            HidDescriptor.QOS_SERVICE_BEST_EFFORT,
+            HidDescriptor.QOS_TOKEN_RATE,
+            HidDescriptor.QOS_TOKEN_BUCKET_SIZE,
+            HidDescriptor.QOS_PEAK_BANDWIDTH,
+            HidDescriptor.QOS_LATENCY,
+            HidDescriptor.QOS_DELAY_VARIATION_MAX
+        )
         val ok = try {
-            p.registerApp(sdp, null, null, callbackExecutor, hidCallback)
+            p.registerApp(sdp, null, outQos, callbackExecutor, hidCallback)
         } catch (e: SecurityException) {
             logs.add("HID", "블루투스 권한이 없어 HID 등록을 할 수 없습니다")
             false
@@ -274,7 +315,15 @@ class HidKeyboardManager(
             updateState(HidUiState(HidState.ERROR, message = "HID 앱 등록 요청이 거부되었습니다"))
             logs.add("HID", "registerApp() 이 false 를 반환했습니다")
         } else {
-            logs.add("HID", "HID 앱 등록 요청 (SDP 이름: $sdpName)")
+            logs.add(
+                "HID",
+                "HID 앱 등록 요청 (SDP 이름: $sdpName, subclass=0x40(SUBCLASS1_KEYBOARD), " +
+                    "descriptor=${HidDescriptor.REPORT_DESCRIPTOR.size}바이트/ReportID=${HidDescriptor.REPORT_ID}, " +
+                    "inQos=null, outQos=[serviceType=BEST_EFFORT(${HidDescriptor.QOS_SERVICE_BEST_EFFORT}), " +
+                    "tokenRate=${HidDescriptor.QOS_TOKEN_RATE}, tokenBucketSize=${HidDescriptor.QOS_TOKEN_BUCKET_SIZE}, " +
+                    "peakBandwidth=${HidDescriptor.QOS_PEAK_BANDWIDTH}, latency=${HidDescriptor.QOS_LATENCY}, " +
+                    "delayVariation=MAX(${HidDescriptor.QOS_DELAY_VARIATION_MAX})])"
+            )
         }
     }
 
@@ -617,33 +666,73 @@ class HidKeyboardManager(
         }
 
         override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufSize: Int) {
-            val p = proxy ?: return
+            val idInt = id.toInt() and 0xFF
+            logs.add(
+                "HID",
+                "GET_REPORT 요청: device=${safeName(device)}, type=$type(${reportTypeName(type)}), id=$idInt, bufSize=$bufSize"
+            )
+            val p = proxy
+            if (p == null) {
+                logs.add("HID", "GET_REPORT 응답 불가: HID 프록시 없음")
+                return
+            }
             try {
-                if (type == BluetoothHidDevice.REPORT_TYPE_INPUT) {
-                    p.replyReport(device, type, id, ByteArray(HidDescriptor.REPORT_SIZE))
-                } else {
-                    p.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                when {
+                    type == BluetoothHidDevice.REPORT_TYPE_INPUT &&
+                        (idInt == HidDescriptor.REPORT_ID || idInt == 0) -> {
+                        val size = maxOf(bufSize, HidDescriptor.REPORT_SIZE).coerceAtMost(MAX_REPORT_REPLY_BYTES)
+                        val ok = p.replyReport(device, type, id, ByteArray(size))
+                        logs.add("HID", "GET_REPORT 응답: replyReport(INPUT, id=$idInt, ${size}바이트 0) → $ok")
+                    }
+                    type == BluetoothHidDevice.REPORT_TYPE_OUTPUT &&
+                        (idInt == HidDescriptor.REPORT_ID || idInt == 0) -> {
+                        val size = maxOf(bufSize, HidDescriptor.OUTPUT_REPORT_SIZE).coerceAtMost(MAX_REPORT_REPLY_BYTES)
+                        val ok = p.replyReport(device, type, id, ByteArray(size))
+                        logs.add("HID", "GET_REPORT 응답: replyReport(OUTPUT/LED, id=$idInt, ${size}바이트 0) → $ok")
+                    }
+                    idInt != HidDescriptor.REPORT_ID && idInt != 0 -> {
+                        val ok = p.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
+                        logs.add("HID", "GET_REPORT 응답: 알 수 없는 Report ID $idInt → reportError(INVALID_RPT_ID) → $ok")
+                    }
+                    else -> {
+                        val ok = p.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                        logs.add("HID", "GET_REPORT 응답: 지원하지 않는 type=$type → reportError(UNSUPPORTED_REQ) → $ok")
+                    }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                logs.add("HID", "GET_REPORT 응답 오류: ${e.message}")
             }
         }
 
         override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray) {
+            val idInt = id.toInt() and 0xFF
+            logs.add(
+                "HID",
+                "SET_REPORT 요청: device=${safeName(device)}, type=$type(${reportTypeName(type)}), id=$idInt, " +
+                    "len=${data.size}, data=[${hexPreview(data)}]"
+            )
             try {
-                proxy?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
-            } catch (_: Exception) {
+                val ok = proxy?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+                logs.add("HID", "SET_REPORT 응답: reportError(SUCCESS) → $ok")
+            } catch (e: Exception) {
+                logs.add("HID", "SET_REPORT 응답 오류: ${e.message}")
             }
         }
 
         override fun onSetProtocol(device: BluetoothDevice, protocol: Byte) {
-            logs.add(
-                "HID",
-                "프로토콜 모드: " + if (protocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE) "Boot" else "Report"
-            )
+            val label = if (protocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE) "Boot" else "Report"
+            logs.add("HID", "프로토콜 모드: $label (protocol=$protocol, device=${safeName(device)})")
+            // AOSP HID Device 스택(hidd_conn.cc)이 SET_PROTOCOL 에 HANDSHAKE(SUCCESS) 를 자동 응답한다.
+            // reportError() 는 SET_REPORT 응답 전용(BluetoothHidDevice 문서)이므로 여기서 호출하지 않는다.
         }
 
         override fun onInterruptData(device: BluetoothDevice, reportId: Byte, data: ByteArray) {
-            // 키보드 → 호스트 방향 데이터는 사용하지 않는다.
+            // 키보드 → 호스트 방향 데이터는 사용하지 않지만, 호스트가 LED 등 Output 리포트를 보내면 기록한다.
+            logs.add(
+                "HID",
+                "INTERRUPT DATA(OUTPUT): device=${safeName(device)}, reportId=${reportId.toInt() and 0xFF}, " +
+                    "len=${data.size}, data=[${hexPreview(data)}]"
+            )
         }
 
         override fun onVirtualCableUnplug(device: BluetoothDevice) {
@@ -873,5 +962,22 @@ class HidKeyboardManager(
 
         /** connect() 호출 후 STATE_CONNECTED 콜백을 기다리는 최대 시간. */
         const val RECONNECT_WAIT_MS = 6_000L
+
+        /** GET_REPORT 응답으로 되돌려 주는 데이터의 최대 길이. */
+        const val MAX_REPORT_REPLY_BYTES = 64
+
+        /** HID 리포트 type 숫자를 로그용 이름으로. */
+        fun reportTypeName(type: Byte): String = when (type) {
+            BluetoothHidDevice.REPORT_TYPE_INPUT -> "INPUT"
+            BluetoothHidDevice.REPORT_TYPE_OUTPUT -> "OUTPUT"
+            BluetoothHidDevice.REPORT_TYPE_FEATURE -> "FEATURE"
+            else -> "?"
+        }
+
+        /** 데이터 앞 16바이트를 16진수로. */
+        fun hexPreview(data: ByteArray): String {
+            val shown = data.take(16).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+            return if (data.size > 16) "$shown …" else shown
+        }
     }
 }

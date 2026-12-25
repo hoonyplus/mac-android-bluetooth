@@ -22,7 +22,7 @@ data class CrashContext(
  * ```
  * MacBLE crash log
  * time: 2026-12-25 14:00:00 +0900
- * app: 0.2.3 (5)
+ * app: 0.2.4 (6)
  * device: samsung SM-G930S
  * android: Android 11 (SDK 30)
  *

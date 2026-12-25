@@ -1,4 +1,4 @@
-# mac-android-bluetooth (MacBLE) v0.2.3
+# mac-android-bluetooth (MacBLE) v0.2.4
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **순정 블루투스 HID 키보드**로 만들어
 맥북에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
@@ -8,7 +8,27 @@
   맥북이 이를 평범한 블루투스 키보드처럼 페어링해 인식합니다.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
 
-## v0.2.3 변경 사항
+## v0.2.4 변경 사항 — Apple(iOS·macOS) HID 호환 수정
+
+증상: 맥북에서 `연결됨 → 프로토콜 모드: Report → 즉시 해제됨` (아이폰에서도 동일). 원인은 기기의 `BluetoothHidDevice` 등록 내용이 Apple HID 호스트가 요구하는 형식과 맞지 않던 것입니다.
+
+- **Report ID 1 추가 (`0x85, 0x01`)**: 디스크립터 Collection(Application) 바로 뒤에 Report ID 1을 선언하고, `sendReport(device, 1, …)` · `replyReport(…, id)` 도 Report ID 1을 사용합니다.
+  - Report ID 가 없는 디스크립터는 iOS HID 호스트가 키 입력을 무시하거나 거부하는 사례가 확인되어 있습니다(전자공학 StackExchange "BLE HID Keyboard Device for iOS" 채택 답변: `0x85, 0x01` 을 넣으면 iOS 에서 동작, bluekitchen btstack `hid_keyboard_demo` 도 동일).
+- **디스크립터 순서 정리**: Report ID 1 → Modifier(8×1bit) → Reserved(1×8bit) → LED Output(5×1bit + 3×1bit 패딩) → Key1~Key6(6×8bit, Logical Max 0x65 / Usage Max 0x65). iOS 에서 검증된 디스크립터와 같은 순서입니다. 입력 리포트 데이터는 Report ID 를 뺀 8바이트 그대로입니다.
+- **L2CAP QoS 표준값 전달**: `registerApp(sdp, inQos=null, outQos=…)` 로 `BluetoothHidDeviceAppQosSettings(SERVICE_BEST_EFFORT, tokenRate=800, tokenBucketSize=9, peakBandwidth=0, latency=11250, delayVariation=MAX)` 을 넘깁니다(AOSP CtsVerifier·macOS/iOS 동작 사례 `hid-barcode-scanner` 와 같은 값).
+- **SDP subclass 확인**: `SUBCLASS1_KEYBOARD`(0x40) 유지 — 키보드 단일 컬렉션 디스크립터에는 COMBO(0xC0)가 아닌 KEYBOARD 가 맞습니다. 앱 등록 로그에 `subclass=0x40(SUBCLASS1_KEYBOARD)`, 디스크립터 길이, Report ID, inQos/outQos 요약을 남깁니다.
+  - 참고: 맥북/아이폰 Bluetooth 목록에서 이 폰이 **휴대폰 종류(아이콘)** 로 보이는 것은 Android 의 Bluetooth Class of Device 가 `Phone/Smartphone`(AOSP 기본 `0x5A020C`)로 고정되어 있고 앱이 바꿀 공개 API 가 없기 때문입니다. HID 키보드 연결 자체는 SDP 레코드로 이뤄지므로 그 표시만으로 차단되지는 않습니다.
+- **HID 제어 콜백 처리·진단 로그 강화**:
+  - `onGetReport`: INPUT(id=1 또는 0) → 요청 `bufSize`(최소 8바이트)만큼 0으로 `replyReport`, OUTPUT(id=1 또는 0) → 1바이트 `replyReport`, 그 밖의 Report ID → `reportError(INVALID_RPT_ID)`, 지원하지 않는 type → `reportError(UNSUPPORTED_REQ)`. 요청·응답을 매번 로그에 남깁니다.
+  - `onSetReport`: 요청의 type/id/len/data(앞 16바이트 16진수)를 로그로 남기고 `reportError(SUCCESS)` 로 응답합니다.
+  - `onSetProtocol`: `프로토콜 모드: Report (protocol=1, device=…)` 처럼 숫자값·기기명까지 로그에 남깁니다. SET_PROTOCOL 응답(HANDSHAKE SUCCESS)은 AOSP HID Device 스택(`hidd_conn.cc`)이 자동으로 보내며, `reportError()` 는 SET_REPORT 응답 전용(Android 문서)이므로 여기서 호출하지 않습니다.
+  - `onInterruptData`: 호스트가 LED 등 Output 리포트를 보내면 reportId/len/data 를 로그로 남깁니다.
+- **단위 테스트**: `HidKeyMapTest` 에 Report ID 1 (`0x85, 0x01`) 포함·Report ID 항목 1개·LED Output 위치·Logical/Usage Max 0x65·subclass 0x40·QoS 표준값 검증을 추가했습니다(총 20개 테스트).
+- **버전**: versionName `0.2.4` / versionCode `6`.
+
+**업그레이드 후 새 디스크립터로 다시 페어링해야 합니다** — 호스트가 기존 페어링의 디스크립터를 캐시하므로 **맥북/아이폰에서 기존 `MacBLE Keyboard` 기기를 삭제(잊기) → 폰에서 HID 시작 먼저 ON → 맥북/아이폰에서 새로 페어링** 순서로 하세요.
+
+## v0.2.3 변경 사항 (이전 버전)
 
 - **긴급 크래시 수정 — `IllegalArgumentException: Profile not supported: 19`**:
   연결이 끊긴 순간 `disconnectDiagnostics()` 가 `BluetoothManager.getConnectionState(device, BluetoothProfile.HID_DEVICE)` 를
@@ -70,9 +90,9 @@
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.2.3 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.3/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.3/macble-v0.2.3-debug.apk>)
-  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.3 파일이 내려옵니다.
+- **v0.2.4 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.4/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.4/macble-v0.2.4-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.4 파일이 내려옵니다.
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -108,10 +128,12 @@
 
 ### 1) HID 키보드 시작 → 맥북 페어링 → 폰에서 연결
 
+0. **v0.2.4 부터(새 디스크립터)**: 맥북과 아이폰에서 기존 `MacBLE Keyboard` 페어링을 **삭제(기기 잊기)** 한 뒤 아래 순서로 다시 페어링하세요.
+   반드시 **폰에서 `HID 시작` 을 먼저 ON**(상태 `등록됨 — 연결 대기`) 으로 만든 다음 맥북/아이폰에서 새로 페어링합니다.
 1. 폰에서 MacBLE 앱을 열고 **HID 시작** 을 누릅니다.
    - 상태가 `등록됨 — 연결 대기` 가 되면 폰이 블루투스 HID 키보드로 등록된 것입니다.
 2. **폰 검색 가능하게** 를 누릅니다(300초 동안 폰이 검색됩니다).
-3. 맥북: **시스템 설정 → Bluetooth** 에서 이 폰을 선택해 페어링합니다.
+3. 맥북/아이폰: **시스템 설정 → Bluetooth** 에서 이 폰을 선택해 페어링합니다.
    - 처음 한 번은 폰 화면에 페어링 요청 창이 뜰 수 있습니다 → 허용/페어링.
 4. 앱의 **페어링된 기기 (폰에 본딩됨)** 목록에서 MacBook을 찾아 **연결** 을 누릅니다.
    - 폰에서 `BluetoothHidDevice.connect(device)` 를 호출하고 결과를 로그에 남깁니다(`connect(...) → true/false`).
@@ -172,9 +194,9 @@ Slack 앱 설정이 필요합니다.
 
 ### HID 키보드 (`HidKeyboardManager.kt`, `HidKeyMap.kt`)
 
-- `BluetoothProfile.HID_DEVICE` 프록시 획득 → `registerApp(sdp, …)` →
-  호스트 연결 콜백(`onConnectionStateChanged`) 또는 폰의 `connect(bondedDevice)` → `sendReport(device, 0, 8바이트)`
-- 표준 USB HID 부트 키보드 리포트 디스크립터 등록 (입력 8바이트: Modifier, Reserved, Key1~Key6, LED 출력 1바이트)
+- `BluetoothProfile.HID_DEVICE` 프록시 획득 → `registerApp(sdp, inQos=null, outQos=표준값, …)` →
+  호스트 연결 콜백(`onConnectionStateChanged`) 또는 폰의 `connect(bondedDevice)` → `sendReport(device, 1, 8바이트)` (Report ID 1)
+- 표준 USB HID 부트 키보드 리포트 디스크립터 등록 (Report ID 1 `0x85,0x01`, 입력 8바이트: Modifier, Reserved, Key1~Key6, LED 출력 1바이트)
 - Subclass: `SUBCLASS1_KEYBOARD`, SDP 이름: 기본 `MacBLE Keyboard` (앱에서 바꾼 블루투스 이름을 50바이트로 잘라 사용)
 - **페어링된 기기 연결** (v0.2.1): `adapter.bondedDevices` 목록 → `connect(device)` / `disconnect(device)`
   - `SecurityException`, `connect()` 의 `false` 반환을 모두 처리해 로그·상태에 표시
@@ -231,8 +253,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.2.3
-git push origin v0.2.3
+git tag v0.2.4
+git push origin v0.2.4
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -245,7 +267,7 @@ git push origin v0.2.3
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.2.3` / versionCode `5`
+- versionName `0.2.4` / versionCode `6`
 
 ## 폴더 구조
 
@@ -271,6 +293,9 @@ s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Window
 
 ## 문제 해결
 
+- **v0.2.3 이하에서 맥북/아이폰이 `연결됨 → 프로토콜 모드: Report → 즉시 해제됨`**: v0.2.4 에서 Report ID 1·QoS·디스크립터 순서를 고쳤습니다(위 v0.2.4 변경 사항).
+  설치 후 **맥북/아이폰에서 기존 기기를 삭제 → 폰에서 HID 시작 먼저 ON → 새로 페어링** 하세요. 새 페어링 없이는 호스트가 옛 디스크립터를 계속 씁니다.
+- **맥북/아이폰 Bluetooth 목록에 휴대폰 아이콘·종류로 표시됨**: Android 의 Class of Device 가 `Phone/Smartphone`(0x5A020C)로 고정되어 앱이 바꿀 수 없기 때문입니다(휴대폰 제조사/OS 값). HID 키보드 연결은 SDP 레코드로 이뤄지므로 이 표시 자체가 차단 사유는 아닙니다.
 - **v0.2.2 에서 연결이 끊길 때마다 `Profile not supported: 19` 크래시**: v0.2.3 에서 고쳤습니다(위 v0.2.3 변경 사항).
   이제 해제 진단 줄의 `hidProfileState=` 는 HID 프록시에서 읽은 상태 값(`0`=해제됨, `2`=연결됨 등)을 남깁니다.
 - **앱이 "MacBLE이(가) 계속 중단됨" 으로 죽음**: 앱을 다시 열어 맨 위의 **「마지막 크래시 로그」** 카드를 펼치거나,
