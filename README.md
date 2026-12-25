@@ -3,6 +3,7 @@
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **블루투스 HID 키보드**로 만들어
 맥북·아이폰에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
+- 💻 **맥북 쪽 단축키 스크립트** — ⌃⌥E 클로드 로그→슬랙 전송, ⌃⌥Z `claude --continue` 재개: [mac/README.md](mac/README.md)
 - **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
 - **v0.2.5 부터 HID 모드를 화면에서 고릅니다(기본값 `BLE HID`)**:
   - `BLE HID` = **HID over GATT (HoG)** — `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` 로 HID Service(`0x1812`)를 광고해 Classic Bluetooth 를 완전히 우회합니다. macOS·iOS 호환을 노립니다.

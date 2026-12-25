@@ -17,3 +17,6 @@ __pycache__/
 s7-lineageos/files/
 s7-lineageos/tools/
 s7-lineageos/backup/
+
+# macOS shortcut secrets (never commit)
+mac/*.env
