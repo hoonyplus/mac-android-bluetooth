@@ -105,6 +105,45 @@ class HidKeyMapTest {
         assertEquals("rksk", layoutKeys(HidKeyMap.textToStrokes("간ㅏ")))
     }
 
+    // ── ASCII 직접 매핑 (v0.3.0, !unlock 전용) ─────────────────
+
+    @Test
+    fun asciiDirectMappingUsesUsLayoutOnly() {
+        // 대문자 = Shift + 소문자 키, 숫자·기호 = US 배열 그대로
+        val plan = HidKeyMap.asciiDirectStrokes("Ab3!")
+        assertEquals(0, plan.skippedCount)
+        assertEquals(4, plan.strokes.size)
+        assertEquals(KeyStroke(HidModifier.SHIFT, 0x04), plan.strokes[0]) // A = Shift+a
+        assertEquals(KeyStroke(HidModifier.NONE, 0x05), plan.strokes[1])  // b
+        assertEquals(KeyStroke(HidModifier.NONE, 0x20), plan.strokes[2])  // 3
+        assertEquals(KeyStroke(HidModifier.SHIFT, 0x1E), plan.strokes[3]) // ! = Shift+1
+    }
+
+    @Test
+    fun asciiDirectMappingSkipsNonAsciiAndControlChars() {
+        // 한글·줄바꿈·탭은 직접 매핑하지 않고 건너뛴다(두벌식 변환·Enter 변환 없음)
+        val plan = HidKeyMap.asciiDirectStrokes("a한\n\tb")
+        assertEquals(2, plan.strokes.size)
+        assertEquals(3, plan.skippedCount)
+        assertEquals(KeyStroke(HidModifier.NONE, 0x04), plan.strokes[0])
+        assertEquals(KeyStroke(HidModifier.NONE, 0x05), plan.strokes[1])
+        // 모든 스트로크에 Ctrl·Alt·GUI 가 없음 → Ctrl+Space 입력 소스 전환이 끼어들 수 없다
+        assertTrue(plan.strokes.all { (it.modifier and (HidModifier.CTRL or HidModifier.ALT or HidModifier.GUI)) == 0 })
+    }
+
+    @Test
+    fun supportsAsciiDirectMatchesPrintableAsciiTable() {
+        assertTrue(HidKeyMap.supportsAsciiDirect('a'))
+        assertTrue(HidKeyMap.supportsAsciiDirect('Z'))
+        assertTrue(HidKeyMap.supportsAsciiDirect('9'))
+        assertTrue(HidKeyMap.supportsAsciiDirect('!'))
+        assertTrue(HidKeyMap.supportsAsciiDirect(' '))
+        assertTrue(!HidKeyMap.supportsAsciiDirect('한'))
+        assertTrue(!HidKeyMap.supportsAsciiDirect('\n'))
+        assertTrue(!HidKeyMap.supportsAsciiDirect('\t'))
+        assertTrue(!HidKeyMap.supportsAsciiDirect('\u0000'))
+    }
+
     private fun layoutKeys(plan: TypingPlan): String {
         val sb = StringBuilder()
         for (s in plan.strokes) {

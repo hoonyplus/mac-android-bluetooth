@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -69,6 +71,9 @@ class MainActivity : ComponentActivity() {
     private var autoInputSwitch by mutableStateOf(true)
     private var btNameInput by mutableStateOf(AppPrefs.DEFAULT_BLUETOOTH_NAME)
     private var hidMode by mutableStateOf(HidMode.BLE)
+    private var unlockPasswordInput by mutableStateOf("")
+    private var unlockConfigured by mutableStateOf(false)
+    private var unlockMessage by mutableStateOf("")
 
     private var pendingAction: PendingAction? = null
     private var pendingConnectAddress: String? = null
@@ -123,6 +128,8 @@ class MainActivity : ComponentActivity() {
         autoInputSwitch = container.prefs.isAutoInputSwitchEnabled()
         btNameInput = container.prefs.loadBluetoothName()
         hidMode = container.prefs.loadHidMode()
+        // v0.3.0: 맥북 잠금해제 암호 설정 여부(복호화 가능 여부)만 확인 — 원문은 화면에 올리지 않는다.
+        unlockConfigured = container.unlock.hasPassword()
 
         // 첫 실행(기본값이 아직 없을 때)에는 블루투스 이름을 "MacBLE Keyboard" 로 한 번 자동 설정한다.
         // (폰 전체의 블루투스 이름이 바뀌며, 맥북 Bluetooth 목록에 이 이름으로 보이게 하는 것이 목표)
@@ -231,7 +238,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.2.9",
+                        "MacBLE v0.3.0",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -716,6 +723,64 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // ── 맥북 잠금해제 암호 (v0.3.0) ─────────────────────
+            item {
+                Column(modifier = Modifier.padding(top = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "맥북 잠금해제 암호",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            if (unlockConfigured) "설정됨" else "미설정",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (unlockConfigured) Color(0xFF1B8A3A) else Color.Gray
+                        )
+                    }
+                    Text(
+                        "기기에만 암호화 저장되며 Slack으로 전송되지 않아요. (!unlock은 맥북 영문 입력 상태 기준)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = unlockPasswordInput,
+                        onValueChange = { unlockPasswordInput = it.replace("\n", "").replace("\r", "").take(128) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("맥북 잠금해제 암호 (저장 후 표시 안 됨)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { saveUnlockPassword() },
+                            enabled = unlockPasswordInput.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("저장") }
+                        OutlinedButton(
+                            onClick = { clearUnlockPassword() },
+                            enabled = unlockConfigured || unlockPasswordInput.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("삭제") }
+                    }
+                    if (unlockMessage.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            unlockMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
             // ── Slack Socket Mode ────────────────────────────────────
             item {
                 Column(modifier = Modifier.padding(top = 14.dp)) {
@@ -732,7 +797,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     Text(
-                        "ON이면 포그라운드 서비스로 화면이 꺼져도 유지됩니다. Slack 앱에서 Socket Mode를 켜고 App-Level Token(connections:write)을 만든 뒤, 봇을 채널에 초대하세요. 우리 봇(claude-bt)이 보낸 메시지도 입력되고, 방금 입력한 글이 되돌아온 에코는 무시합니다. `!log` → ⌃⌥E, `!cont` → ⌃⌥Z, `!wake` → Shift 단독 단축키를 보냅니다.",
+                        "ON이면 포그라운드 서비스로 화면이 꺼져도 유지됩니다. Slack 앱에서 Socket Mode를 켜고 App-Level Token(connections:write)을 만든 뒤, 봇을 채널에 초대하세요. 우리 봇(claude-bt)이 보낸 메시지도 입력되고, 방금 입력한 글이 되돌아온 에코는 무시합니다. `!log` → ⌃⌥E, `!cont` → ⌃⌥Z, `!wake` → Shift 단독, `!unlock` → 저장된 잠금해제 암호(Shift → 1.5초 → 암호 → Enter).",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(6.dp))
@@ -1020,6 +1085,34 @@ class MainActivity : ComponentActivity() {
         } else {
             container.hid.sendShortcut(spec, "수동")
         }
+    }
+
+    // ── 맥북 잠금해제 암호 (v0.3.0) ──────────────────────────────
+
+    private fun saveUnlockPassword() {
+        val password = unlockPasswordInput
+        if (password.isEmpty()) return
+        if (!UnlockCommand.isValidPassword(password)) {
+            unlockMessage = "영문·숫자·기호(ASCII)만 저장할 수 있어요 (한글 불가)"
+            return
+        }
+        if (container.unlock.savePassword(password)) {
+            unlockConfigured = true
+            unlockPasswordInput = ""
+            unlockMessage = "저장됨 (${password.length}자, 기기에만 암호화 저장)"
+            container.logs.add("설정", "맥북 잠금해제 암호 저장됨 (${password.length}자, 기기 내 암호화)")
+        } else {
+            unlockMessage = "저장 실패 — 기기 키 저장소 오류"
+            container.logs.add("설정", "맥북 잠금해제 암호 저장 실패")
+        }
+    }
+
+    private fun clearUnlockPassword() {
+        container.unlock.clearPassword()
+        unlockConfigured = false
+        unlockPasswordInput = ""
+        unlockMessage = "삭제됨"
+        container.logs.add("설정", "맥북 잠금해제 암호 삭제됨")
     }
 
     // ── Slack Socket Mode ──────────────────────────────────────────

@@ -325,6 +325,35 @@ object HidKeyMap {
     }
 
     /**
+     * v0.3.0: US 배열 ASCII 직접 매핑([charTable])이 가능한 문자인지.
+     * 출력 가능한 ASCII(영문·숫자·기호·공백)만 true — 한글·제어문자(줄바꿈·탭)는 false.
+     */
+    fun supportsAsciiDirect(c: Char): Boolean = charTable.containsKey(c)
+
+    /**
+     * ASCII 직접 매핑 (v0.3.0, `!unlock` 전용).
+     *
+     * [charTable] 의 US 배열 매핑만 사용하고, 한글 두벌식 매핑·줄바꿈/탭 변환·입력 소스 전환(Ctrl+Space)은 하지 않는다.
+     * 맥북 입력 소스가 영문(ABC)인 상태를 전제로 한다. 매핑할 수 없는 문자는 건너뛰고 개수를 센다.
+     * `!unlock` 은 이 결과를 텍스트 일반 경로(sendText)가 아닌 전용 시퀀스로 보낸다.
+     */
+    fun asciiDirectStrokes(text: String): TypingPlan {
+        val strokes = ArrayList<KeyStroke>(text.length)
+        val skipped = StringBuilder()
+        var skippedCount = 0
+        for (c in text) {
+            val mapped = charTable[c]
+            if (mapped != null) {
+                strokes.add(mapped)
+            } else {
+                skippedCount++
+                if (skipped.length < 24) skipped.append(c)
+            }
+        }
+        return TypingPlan(strokes, skippedCount, skipped.toString())
+    }
+
+    /**
      * 단축키 문자열("CMD+K", "CTRL+C", "CMD+SHIFT+Z", "CMD+SPACE", "ESC" 등)을 키 입력으로 바꾼다.
      * 지원 수정키: CMD/COMMAND/META/GUI, CTRL/CONTROL, SHIFT, ALT/OPT/OPTION
      * v0.2.9: 수정키 이름 하나만("SHIFT" 등) 주면 키 코드 0 인 수정키 단독 탭으로 본다.

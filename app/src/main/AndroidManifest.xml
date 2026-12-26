@@ -37,6 +37,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- allowBackup="false" 유지 (v0.3.0): 맥북 잠금해제 암호(Android Keystore AES-GCM 암호화 저장)를 포함해 앱 데이터를 기기 백업·전송 대상에서 제외 -->
     <application
         android:name=".MacBleApp"
         android:allowBackup="false"

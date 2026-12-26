@@ -40,6 +40,26 @@ class SlackCommandsTest {
     }
 
     @Test
+    fun `unlock 명령은 앞뒤 공백과 대소문자를 가리지 않는다`() {
+        // v0.3.0: !unlock 은 앞뒤 공백 허용·대소문자 무시
+        assertEquals(SlackCommands.UNLOCK, SlackCommands.parse("!unlock"))
+        assertEquals(SlackCommands.UNLOCK, SlackCommands.parse("!UNLOCK"))
+        assertEquals(SlackCommands.UNLOCK, SlackCommands.parse("!Unlock"))
+        assertEquals(SlackCommands.UNLOCK, SlackCommands.parse("  !uNlOcK \n"))
+        // 단축키 spec 은 없다(전용 경로로만 처리) — 일반 단축키로 해석되지 않음
+        assertEquals("", SlackCommands.UNLOCK.spec)
+        assertNull(HidKeyMap.parseShortcut(SlackCommands.UNLOCK.spec))
+        // 명령이 아닌 메시지는 null
+        assertNull(SlackCommands.parse("!unlock now"))
+        assertNull(SlackCommands.parse("!unlockme"))
+        assertNull(SlackCommands.parse("unlock"))
+        assertNull(SlackCommands.parse("!unlock!wake"))
+        // 기존 !log·!cont 는 여전히 정확히 일치할 때만(대소문자 무시 아님)
+        assertNull(SlackCommands.parse("!LOG"))
+        assertNull(SlackCommands.parse("!CONT"))
+    }
+
+    @Test
     fun `명령 단축키는 mac 스크립트의 단축어와 같다`() {
         // mac/README.md: ⌃⌥E = Claude 로그 보내기(send-claude-log.sh), ⌃⌥Z = Claude 재개(continue-claude.sh)
         assertEquals("CTRL+ALT+E", SlackCommands.LOG.spec) // v0.2.9: v0.2.8 의 ⌃⇧E 에서 원복

@@ -1164,6 +1164,46 @@ class BleHidKeyboardManager(
         return sendSpecial(stroke.keyCode, spec, stroke.modifier, source)
     }
 
+    /**
+     * v0.3.0 `!unlock`: Left Shift 탭 → [UnlockSequence.wakeToTypeDelayMs] 대기 → ASCII 직접 매핑 키 → Enter.
+     *
+     * sendText 일반 경로를 타지 않으므로 입력 소스 자동 전환(Ctrl+Space)이 끼어들지 않고 에코 가드에도 기록하지 않는다.
+     * 원문 암호는 로그에 남기지 않는다(키 수만). 끝나면 [onFinished] 를 성공 여부와 함께 부른다.
+     */
+    fun sendUnlockSequence(
+        sequence: UnlockSequence,
+        source: String = "Slack",
+        onFinished: (Boolean) -> Unit = {}
+    ): Boolean {
+        val device = connectedDevice
+        if (gattServer == null || device == null) {
+            logs.add(source, "BLE HID 기기가 연결되지 않아 전송하지 못했습니다")
+            return false
+        }
+        logs.add(
+            source,
+            "잠금해제 시퀀스 전송(BLE): Shift → ${sequence.wakeToTypeDelayMs}ms → ${sequence.length}타 → Enter"
+        )
+        scope.launch {
+            var success = true
+            sendMutex.withLock {
+                if (!sendStroke(device, sequence.wakeStroke)) success = false
+                if (success) delay(sequence.wakeToTypeDelayMs)
+                if (success) {
+                    for (stroke in sequence.passwordStrokes) {
+                        if (!sendStroke(device, stroke)) {
+                            success = false
+                            break
+                        }
+                    }
+                }
+                if (success) success = sendStroke(device, sequence.enterStroke)
+            }
+            onFinished(success)
+        }
+        return true
+    }
+
     private suspend fun sendStroke(device: BluetoothDevice, stroke: KeyStroke): Boolean {
         val down = HidKeyMap.reportFor(stroke.modifier, stroke.keyCode) // 8바이트, Report ID 제외
         if (!notifyInputReport(device, down)) {

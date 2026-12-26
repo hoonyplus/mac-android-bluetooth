@@ -1,10 +1,11 @@
-# mac-android-bluetooth (MacBLE) v0.2.9
+# mac-android-bluetooth (MacBLE) v0.3.0
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **블루투스 HID 키보드**로 만들어
 맥북·아이폰에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
 - 💻 **맥북 쪽 단축키 스크립트** — ⌃⌥E 클로드 로그→슬랙 전송, ⌃⌥Z `claude --continue` 재개: [mac/README.md](mac/README.md)
 - **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
+- **v0.3.0 — `!unlock`(기기 암호화 저장 맥북 잠금해제) · 앱 UI 암호 설정**: 메인 화면 **"맥북 잠금해제 암호"** 섹션에서 맥북 잠금해제 암호를 입력해 **Android Keystore(AES-256/GCM)로 기기에만 암호화 저장**하고, Slack 에서 **`!unlock`**(앞뒤 공백 허용·대소문자 무시)을 보내면 **Left Shift → 1500ms 대기 → ASCII 직접 매핑으로 암호 → Enter** 순서로 잠금을 풉니다. `!log`(⌃⌥E)·`!wake`(Left Shift 단독)는 v0.2.9 그대로입니다. 아래 "v0.3.0 변경 사항" 참고.
 - **v0.2.9 — `!wake` 추가 · `!log` 단축키 ⌃⌥E 원복**: `!wake`(앞뒤 공백 허용·대소문자 무시)를 받으면 **Left Shift 단독 1회 press→release** 만 보내 문자·Enter 입력 없이 macOS 화면 보호기 idle 타이머만 리셋합니다. v0.2.8 에서 ⌃⇧E 로 바뀌었던 `!log` 는 맥북 Shortcuts 단축어 키에 맞춰 **⌃⌥E**(Ctrl+Option+E) 로 되돌렸습니다(`!cont` → ⌃⌥Z 그대로). 아래 "v0.2.9 변경 사항" 참고.
 - **v0.2.8 — (이전 버전) `!log` 단축키를 ⌃⇧E(Ctrl+Shift+E)로 변경**했다가 v0.2.9 에서 ⌃⌥E 로 원복했습니다.
 - **v0.2.7 — 한/영 입력 소스 자동 전환(Ctrl+Space)**: 한글/영문이 섞인 메시지를 글자 종류별 구간으로 나눠 구간이 바뀔 때마다 macOS 입력 소스를 자동 전환합니다. 아래 "v0.2.7 변경 사항" 참고.
@@ -13,6 +14,24 @@
   - `BLE HID` = **HID over GATT (HoG)** — `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` 로 HID Service(`0x1812`)를 광고해 Classic Bluetooth 를 완전히 우회합니다. macOS·iOS 호환을 노립니다.
   - `Classic HID` = 기존 `BluetoothHidDevice`(Classic BT) 방식.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
+
+## v0.3.0 변경 사항 — `!unlock`(기기 암호화 저장 맥북 잠금해제) · 앱 UI 암호 설정
+
+배경: 사용자 결정 `"기기 안에 패스워드 설정하는 옵션 넣으면 되네"` 에 따라, 맥북 잠금 화면까지 Slack 한 줄(`!unlock`)로 열 수 있게 **맥북 잠금해제 암호를 기기 안에만 암호화 저장**하고 `!unlock` 명령을 추가했습니다. `!log`(⌃⌥E)·`!wake`(Left Shift 단독)는 v0.2.9 그대로입니다.
+
+- **기기 내 암호화 저장 (`UnlockSecretStore.kt` 신규)**: Android Keystore(`AndroidKeyStore`)에 만든 **AES-256 키**로 `AES/GCM/NoPadding` 암호화한 값만 별도 SharedPreferences(`macble_unlock_secure`)에 `[ivLen][IV][암호문+태그]` Base64 로 저장합니다. 키는 Keystore 밖으로 나오지 않습니다. `AndroidManifest.xml` 의 `android:allowBackup="false"` 를 확인·유지해 이 저장소도 기기 백업에서 제외합니다. 암호 원문은 Logcat·앱 로그·화면·Slack·GitHub 어디에도 남기지 않습니다.
+- **앱 UI (`MainActivity.kt`)**: 메인 화면에 **"맥북 잠금해제 암호"** 섹션 — 가림 입력 칸(`PasswordVisualTransformation` + `KeyboardType.Password`) + **저장 / 삭제** 버튼 + `설정됨` / `미설정` 표시(원문 미노출). 안내 한 줄: `기기에만 암호화 저장되며 Slack으로 전송되지 않아요. (!unlock은 맥북 영문 입력 상태 기준)`. 저장은 출력 가능한 ASCII(영문·숫자·기호·공백)만 허용하고 한글이 섞이면 거부합니다.
+- **Slack 명령 `!unlock`** (앞뒤 공백 허용, 대소문자 무시) — `SlackCommands.UNLOCK`:
+  - 미설정이면 **아무 키도 보내지 않고** 앱 로그에 `잠금해제 암호 미설정 (!unlock 무시)` 만 남깁니다.
+  - 설정돼 있으면 현재 HID 모드(BLE/Classic)의 `sendUnlockSequence` 로 ① **Left Shift 1회 탭**(화면 보호기 깨우기) → ② **1500ms 대기**(잠금 화면 암호 칸 포커스) → ③ 저장된 암호를 **ASCII 직접 매핑**(`HidKeyMap.asciiDirectStrokes` — US 배열만, 한글 두벌식·`Ctrl+Space` 입력 소스 자동 전환 없음) → ④ **Enter 1회**.
+  - `!unlock` 은 텍스트 일반 경로(`sendText`)를 타지 않아 **에코 가드에 기록되지 않고** 입력 소스 상태도 바꾸지 않습니다. 앱 로그에는 `잠금해제 시퀀스 전송(BLE): Shift → 1500ms → N타 → Enter`, 완료 시 `잠금해제 명령 !unlock 실행 (암호 전송 완료, N자)` 처럼 **원문 없이 글자 수만** 남깁니다.
+- **`HidKeyMap.kt`**: `supportsAsciiDirect(c)`(US 배열 매핑 가능 문자) · `asciiDirectStrokes(text)`(ASCII 직접 매핑 — 줄바꿈·탭 변환도 하지 않고, 매핑 불가 문자는 건너뛰고 개수만 셈).
+- **`UnlockSequence.kt` (신규)**: `UnlockSequence`(Shift·대기 1500ms·암호 스트로크·Enter)와 `UnlockCommand.resolve(storedPassword)` — 미설정(`NotConfigured`) / 보낼 수 없는 문자(`Invalid`) / 보낼 시퀀스(`Send`) 판정과 원문 없는 완료·실패 로그 문구.
+- **그대로인 것**: `!log` → ⌃⌥E, `!cont` → ⌃⌥Z, `!wake` → `SHIFT`, 한/영 자동 전환(`Ctrl+Space`), 에코 방지(`SlackEchoGuard`), 우리 봇 필터(`SlackMessageFilter`), 한글 두벌식 매핑, 고정 서명키·고정 링크.
+- **단위 테스트**: `SlackCommandsTest` 에 `!unlock` 파싱(대소문자 무시·앞뒤 공백·명령 아닌 메시지) 1건, `HidKeyMapTest` 에 ASCII 직접 매핑 3건, `UnlockSequenceTest`(신규) 5건(미설정 무시, Shift → 1500ms → 타이핑 → Enter 순서, `Ctrl+Space` 미개입, 한글 섞인 암호 거부, 로그 원문 미노출) — 기존 포함 **총 75건 통과**. `mac/` 스크립트 테스트 **53/53 통과**.
+- **버전**: versionName `0.3.0` / versionCode `12`, 헤더 `MacBLE v0.3.0`.
+
+**S7 설치·확인 순서 (v0.3.0)**: 기존 앱 **덮어쓰기 설치**(같은 고정 서명 — 토큰·설정 유지) → 헤더 `MacBLE v0.3.0` 확인 → `맥북 잠금해제 암호` 칸에 암호 입력 → `저장` (`설정됨` 표시, 입력 칸 비워짐) → `BLE HID 시작` → 맥북을 잠근 뒤 Slack `#claude-remote` 에 `!unlock` 을 보내면 Shift 로 깨어나 약 1.5초 뒤 암호가 입력되고 Enter 로 잠금이 열리는지 확인합니다(맥북 입력 소스가 영문 ABC 일 때). 암호를 지우려면 같은 섹션의 `삭제` 를 누릅니다.
 
 ## v0.2.9 변경 사항 — `!wake` 추가 · `!log` 단축키 ⌃⌥E 원복
 
@@ -198,10 +217,10 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.2.9 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.9/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.9/macble-v0.2.9-debug.apk>)
-  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.2.9 파일이 내려옵니다.
-  - 이전 릴리스 v0.2.8: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.2.8>
+- **v0.3.0 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.0/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.0/macble-v0.3.0-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.3.0 파일이 내려옵니다.
+  - 이전 릴리스 v0.2.9: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.2.9>
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -312,7 +331,7 @@ Slack 앱 설정이 필요합니다.
    - `subtype` 이 있는 메시지(편집·삭제·`channel_join` 등), **다른 봇**의 메시지, 다른 채널 메시지는 무시합니다.
    - **우리 봇(`claude-bt`)이 보낸 메시지도 입력합니다**(v0.2.6) — Bot Token `auth.test` 로 확인한 봇 ID + 폴백 상수 `B0CV8BEHW1H`/`U0B5ULEL9N2`.
    - 방금 입력한 글과 같은 내용이 **6초 안에** 돌아오면 에코로 보고 다시 입력하지 않습니다(`SlackEchoGuard`, v0.2.6).
-   - 메시지가 정확히 `!log` 이면 ⌃⌥E(v0.2.9), `!cont` 이면 ⌃⌥Z, `!wake`(대소문자 무시)이면 Left Shift 단독 단축키만 보냅니다(`SlackCommands`, v0.2.6 — 텍스트로 입력하지 않음).
+   - 메시지가 정확히 `!log` 이면 ⌃⌥E(v0.2.9), `!cont` 이면 ⌃⌥Z, `!wake`(대소문자 무시)이면 Left Shift 단독 단축키만 보냅니다(`SlackCommands`, v0.2.6 — 텍스트로 입력하지 않음). v0.3.0: `!unlock`(대소문자 무시)이면 저장된 맥북 잠금해제 암호를 Shift → 1500ms → ASCII 직접 매핑 → Enter 로 보냅니다(미설정·보낼 수 없는 문자면 아무 키도 보내지 않음).
    - 연결은 30초마다 `{"type":"ping"}` 을 보내 유지하고, 끊기면 새 WSS URL 로 자동 재연결합니다.
    - 화면이 꺼져도 유지되도록 **Foreground Service**(`connectedDevice`)로 동작합니다.
      Android 13+ 에서는 알림 권한(`POST_NOTIFICATIONS`)을 허용해야 상태 알림이 보입니다.
@@ -363,7 +382,7 @@ Slack 앱 설정이 필요합니다.
 - `events_api` → `payload.event`: `type == "message"`, `channel == Channel ID`, `subtype` 없음, 비어 있지 않은 `text` 만 처리.
   - v0.2.6: `bot_id` 가 있어도 **우리 봇**이면 통과(`SlackMessageFilter` — `auth.test` 로 얻은 `bot_id`/`user_id` + 폴백 상수 `B0CV8BEHW1H`/`U0B5ULEL9N2`), 다른 봇 메시지는 무시.
   - v0.2.6: 방금 입력한 글과 같은 메시지가 6초 안에 돌아오면 에코로 보고 무시(`SlackEchoGuard`). 판정 창은 타이핑 완료(`sendText` `onFinished`) 시점부터 센다.
-  - v0.2.6: `!log` → `CTRL+ALT+E`, `!cont` → `CTRL+ALT+Z` 단축키 전송(`SlackCommands`, 현재 HID 모드의 `sendShortcut`). v0.2.8 에서 `!log` 는 `CTRL+SHIFT+E` 로 바뀌었다가 v0.2.9 에서 `CTRL+ALT+E` 로 원복. v0.2.9: `!wake` → `SHIFT`(Left Shift 단독).
+  - v0.2.6: `!log` → `CTRL+ALT+E`, `!cont` → `CTRL+ALT+Z` 단축키 전송(`SlackCommands`, 현재 HID 모드의 `sendShortcut`). v0.2.8 에서 `!log` 는 `CTRL+SHIFT+E` 로 바뀌었다가 v0.2.9 에서 `CTRL+ALT+E` 로 원복. v0.2.9: `!wake` → `SHIFT`(Left Shift 단독). v0.3.0: `!unlock` → `sendUnlockSequence`(Shift → 1500ms → ASCII 직접 매핑 → Enter, 원문 미로깅).
 - `event_id` 중복 제거(최근 200건), `disconnect`·`pong.refresh_requested` 시 재연결
 - 지수 백오프(1→2→4→8→16→30초)로 재연결, 토큰 오류는 재시도하지 않고 오류 표시
 
@@ -396,8 +415,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.2.9
-git push origin v0.2.9
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -410,20 +429,22 @@ git push origin v0.2.9
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.2.9` / versionCode `11`
+- versionName `0.3.0` / versionCode `12`
 
 ## 폴더 구조
 
 ```
 app/src/main/java/com/hoonyplus/macble/
-  MainActivity.kt          화면(Compose): HID 모드 전환(BLE/Classic), 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 수동 테스트, Slack 설정, 로그
+  MainActivity.kt          화면(Compose): HID 모드 전환(BLE/Classic), 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 맥북 잠금해제 암호(v0.3.0), 수동 테스트, Slack 설정, 로그
   MacBleApp.kt             Application + AppContainer (HID/BLE/Slack/설정/로그 공유, Slack 수신을 활성 모드로 라우팅)
   BleHidKeyboardManager.kt (v0.2.5) BLE HID over GATT: GATT 서버 3개 서비스·BLE 광고·CCCD 구독·알림 전송·진단 로그·BleHidDescriptor 상수
   HidKeyboardManager.kt    Classic BluetoothHidDevice 등록·연결(connect/disconnect/자동 재연결)·진단 로그·블루투스 이름
   HidKeyMap.kt             US 배열·한글 두벌식 HID 키 매핑, 단축키 파서, 리포트 생성
   SlackEchoGuard.kt        (v0.2.6) 에코 방지 — 방금 입력한 글과 같은 메시지가 6초 안에 돌아오면 무시
   SlackMessageFilter.kt    (v0.2.6) 우리 봇 메시지 허용·다른 봇/subtype 무시 판정
-  SlackCommands.kt         (v0.2.6, v0.2.9) Slack 단축키 명령 `!log`(⌃⌥E)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독) 파싱
+  SlackCommands.kt         (v0.2.6, v0.2.9, v0.3.0) Slack 단축키 명령 `!log`(⌃⌥E)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock` 파싱
+  UnlockSequence.kt        (v0.3.0) `!unlock` 순수 로직 — Shift → 1500ms → ASCII 직접 매핑 → Enter, 미설정/보낼 수 없음 판정, 원문 없는 로그 문구
+  UnlockSecretStore.kt     (v0.3.0) 맥북 잠금해제 암호 — Android Keystore AES-256/GCM 기기 내 암호화 저장
   SlackSocketManager.kt    apps.connections.open + WebSocket + 이벤트 처리 (+ auth.test 로 우리 봇 ID 확인)
   MacBleService.kt         Foreground Service (connectedDevice)
   AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름, HID 모드 `hid_mode` — 기본 ble, `auto_input_switch` — 기본 true, `last_input_source`)
@@ -437,7 +458,8 @@ app/src/test/java/com/hoonyplus/macble/CrashReportTest.kt  크래시 리포트·
 app/src/test/java/com/hoonyplus/macble/BleHidDescriptorTest.kt  (v0.2.5) HoG 상수·Report Reference·광고 패킷 크기 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackEchoGuardTest.kt  (v0.2.6) 에코 방지(6초 창) 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackMessageFilterTest.kt  (v0.2.6) 봇 메시지 판정 단위 테스트
-app/src/test/java/com/hoonyplus/macble/SlackCommandsTest.kt  (v0.2.6, v0.2.9) 단축키 명령 파싱·⌃⌥E·`!wake` Shift 단독 단위 테스트
+app/src/test/java/com/hoonyplus/macble/SlackCommandsTest.kt  (v0.2.6, v0.2.9, v0.3.0) 단축키 명령 파싱·⌃⌥E·`!wake` Shift 단독·`!unlock` 단위 테스트
+app/src/test/java/com/hoonyplus/macble/UnlockSequenceTest.kt  (v0.3.0) `!unlock` 시퀀스 순서·미설정 무시·Ctrl+Space 미개입·원문 미로깅 단위 테스트
 app/src/test/java/com/hoonyplus/macble/InputSourcePlanTest.kt  (v0.2.7) 입력 소스 구간·전환 계획·상태 추적 단위 테스트
 legacy/mac_server.py       (레거시) Android 8 BLE GATT 서버 — 지금은 불필요
 s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Windows)
@@ -451,6 +473,7 @@ s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Window
 - **v0.2.7 자동 전환에서 영문이 한글로(또는 그 반대로) 찍힘**: 맥북 **시스템 설정 > 키보드 > 키보드 단축키 > 입력 소스** 의 "이전 입력 소스 선택"이 **⌃Space** 인지 확인하고, 입력 소스를 손으로 바꿨다면 원래 소스로 되돌리거나 현재 소스와 같은 종류의 메시지를 한 번 보내 기억값을 맞추세요. 토글을 꺼서 수동 모드로 쓸 수도 있습니다.
 - **`!log` / `!cont` 가 동작하지 않음**: 메시지 전체가 정확히 `!log` / `!cont` 여야 합니다(앞뒤 공백 허용). 맥북 Shortcuts 앱에 ⌃⌥E(`!log`)·⌃⌥Z(`!cont`) 단축어가 등록돼 있고 `Allow Running Scripts` 가 켜져 있어야 합니다([mac/README.md](mac/README.md)). v0.2.8 은 `!log` 에 ⌃⇧E 를 보내므로 단축어가 ⌃⌥E 라면 v0.2.9 이상으로 올리세요(v0.2.7·v0.2.9 는 ⌃⌥E).
 - **`!wake` 를 보내도 화면 보호기가 안 풀림**: `!wake` 는 Left Shift 단독 탭으로 idle 타이머만 리셋합니다(로그인 잠금 해제·암호 입력 아님). 로그에 `단축키 명령 !wake → SHIFT` 가 찍히는지 확인하세요.
+- **`!unlock` 이 아무것도 안 함**: 앱 로그에 `잠금해제 암호 미설정 (!unlock 무시)` 이면 앱의 **맥북 잠금해제 암호** 섹션에서 먼저 `저장`(`설정됨`)을 하세요. `단축키 명령 !unlock` 대신 `잠금해제 명령 !unlock 실행 (암호 전송 완료, N자)` 가 보이면 정상 전송입니다. 맥북 입력 소스가 한글(두벌식)이면 ASCII 키가 한글로 찍힐 수 있으니 `영문(ABC)` 상태에서 쓰세요(이 명령은 `Ctrl+Space` 자동 전환을 하지 않습니다). 화면 보호기 깨우기 뒤 암호 칸 포커스가 늦으면 1500ms 대기가 충분하지 않을 수 있습니다.
 - **v0.2.5 에서 봇 메시지(`claude-bt` 로그·Slack CLI 테스트)가 입력되지 않음**: v0.2.6 에서 우리 봇 메시지를 허용하도록 고쳤습니다(`SlackMessageFilter`). 로그에서 `auth.test` 결과와 `메시지 수신 (봇 …)` 를 확인하세요.
 - **v0.2.5 BLE HID 가 아이폰/맥북 목록에 안 보임**: `BLE HID 시작` 후 상태가 `BLE 광고 중` 인지 확인하세요. `BLE 광고 실패: DATA_TOO_LARGE` 면 이름이 너무 길어 자동으로 Scan Response 로 옮겨 재시도합니다(로그에 `광고 데이터(축소)`). `isMultipleAdvertisementSupported=false` 오류면 그 기기는 BLE peripheral 광고를 지원하지 않습니다.
 - **BLE HID 연결 후 바로 끊김/키 입력 안 됨**: 호스트가 기존 `MacBLE Keyboard` 페어링을 캐시하고 있을 수 있습니다. 맥북/아이폰에서 기존 기기를 **삭제(기기 잊기)** 후 새로 페어링하세요. 로그에서 `DESC WRITE 요청: [Input Report] CCCD … value=[01 00]` 과 `CCCD 구독 활성화` 줄이 있는지 확인하세요. `Protocol Mode → Boot` 로 들어오면 Boot 모드(호스트가 Boot Protocol 선택) 상태입니다.

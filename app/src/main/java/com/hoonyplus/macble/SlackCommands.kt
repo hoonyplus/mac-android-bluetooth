@@ -11,6 +11,9 @@ package com.hoonyplus.macble
  * - `!cont` → `CTRL+ALT+Z` (⌃⌥Z): `mac/continue-claude.sh` — Terminal 에서 `claude --continue` 재개
  * - `!wake` → `SHIFT` (Left Shift 단독 1회, v0.2.9): 문자·Enter 입력 없이
  *   macOS 화면 보호기 idle 타이머만 리셋한다 (앞뒤 공백 허용, 대소문자 무시).
+ * - `!unlock` (v0.3.0): 단축키가 아니라 **전용 경로** — 기기에 암호화 저장한 맥북 잠금해제 암호를
+ *   Left Shift 탭 → 1500ms 대기 → ASCII 직접 매핑 입력 → Enter 순서로 보낸다(MacBleApp → sendUnlockSequence).
+ *   앞뒤 공백 허용, 대소문자 무시. `spec` 은 빈 문자열이며 sendShortcut 에 넘기지 않는다.
  */
 data class SlackShortcutCommand(val command: String, val spec: String)
 
@@ -28,16 +31,25 @@ object SlackCommands {
      */
     val WAKE = SlackShortcutCommand("!wake", "SHIFT")
 
-    val all: List<SlackShortcutCommand> = listOf(LOG, CONT, WAKE)
+    /**
+     * `!unlock` (v0.3.0) — 저장된 맥북 잠금해제 암호 전송. 단축키 spec 이 없어 빈 문자열이다.
+     * MacBleApp 이 이 명령을 따로 가로채 [UnlockCommand] 로 시퀀스를 만든다.
+     */
+    val UNLOCK = SlackShortcutCommand("!unlock", "")
+
+    val all: List<SlackShortcutCommand> = listOf(LOG, CONT, WAKE, UNLOCK)
+
+    /** 대소문자를 가리지 않는 명령: v0.2.9 `!wake`, v0.3.0 `!unlock`. `!log`·`!cont` 는 정확히 일치. */
+    private val caseInsensitive: Set<SlackShortcutCommand> = setOf(WAKE, UNLOCK)
 
     /**
      * 메시지 전체가 명령이면(앞뒤 공백 무시) 그 명령을, 아니면 null.
-     * `!wake` 만 대소문자 무시(v0.2.9), `!log`·`!cont` 는 기존처럼 정확히 일치.
+     * `!wake`(v0.2.9)·`!unlock`(v0.3.0) 은 대소문자 무시, `!log`·`!cont` 는 기존처럼 정확히 일치.
      */
     fun parse(text: String): SlackShortcutCommand? {
         val trimmed = text.trim()
         return all.firstOrNull {
-            it.command == trimmed || (it == WAKE && it.command.equals(trimmed, ignoreCase = true))
+            it.command == trimmed || (it in caseInsensitive && it.command.equals(trimmed, ignoreCase = true))
         }
     }
 }

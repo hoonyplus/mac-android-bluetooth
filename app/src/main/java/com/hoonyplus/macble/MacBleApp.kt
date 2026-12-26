@@ -23,6 +23,8 @@ class MacBleApp : Application() {
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val prefs = AppPrefs(context)
+    /** v0.3.0: 맥북 잠금해제 암호 — Android Keystore AES-GCM 암호화 저장(원문은 로그·Slack 미전송). */
+    val unlock = UnlockSecretStore(context)
 
     /** 화면 로그(최근 300줄). `filesDir/macble-log.txt` 에 비동기로 저장하고 앱 시작 시 복원한다. */
     val logs = LogStore(LogFilePersistence(File(appContext.filesDir, "macble-log.txt")))
@@ -36,6 +38,35 @@ class AppContainer(context: Context) {
         if (command != null) {
             val mode = prefs.loadHidMode()
             val modeLabel = if (mode == HidMode.BLE) "BLE HID" else "Classic HID"
+            if (command == SlackCommands.UNLOCK) {
+                // v0.3.0: `!unlock` — 기기에 암호화 저장한 맥북 잠금해제 암호를 전용 시퀀스로 보낸다.
+                // 원문은 어떤 로그에도 남기지 않고 글자 수만 기록한다. 텍스트 일반 경로·에코 가드도 타지 않는다.
+                when (val resolution = UnlockCommand.resolve(unlock.loadPassword())) {
+                    is UnlockCommand.Resolution.NotConfigured ->
+                        logs.add("Slack", UnlockCommand.NOT_CONFIGURED_LOG)
+                    is UnlockCommand.Resolution.Invalid ->
+                        logs.add("Slack", UnlockCommand.INVALID_LOG)
+                    is UnlockCommand.Resolution.Send -> {
+                        val sequence = resolution.sequence
+                        val onFinished: (Boolean) -> Unit = { ok ->
+                            logs.add(
+                                "Slack",
+                                if (ok) UnlockCommand.completionLog(sequence.length)
+                                else UnlockCommand.failureLog(sequence.length)
+                            )
+                        }
+                        val sent = if (mode == HidMode.BLE) {
+                            ble.sendUnlockSequence(sequence, source = "Slack", onFinished = onFinished)
+                        } else {
+                            hid.sendUnlockSequence(sequence, source = "Slack", onFinished = onFinished)
+                        }
+                        if (!sent) {
+                            logs.add("Slack", "$modeLabel 기기가 연결되지 않아 단축키 ${command.command} 를 보내지 못했습니다")
+                        }
+                    }
+                }
+                return@SlackSocketManager
+            }
             val sent = if (mode == HidMode.BLE) {
                 ble.sendShortcut(command.spec, source = "Slack")
             } else {
