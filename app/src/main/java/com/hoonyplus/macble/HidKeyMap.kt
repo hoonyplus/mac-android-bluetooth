@@ -327,6 +327,7 @@ object HidKeyMap {
     /**
      * 단축키 문자열("CMD+K", "CTRL+C", "CMD+SHIFT+Z", "CMD+SPACE", "ESC" 등)을 키 입력으로 바꾼다.
      * 지원 수정키: CMD/COMMAND/META/GUI, CTRL/CONTROL, SHIFT, ALT/OPT/OPTION
+     * v0.2.9: 수정키 이름 하나만("SHIFT" 등) 주면 키 코드 0 인 수정키 단독 탭으로 본다.
      */
     fun parseShortcut(spec: String): KeyStroke? {
         val tokens = spec.trim().split("+").map { it.trim() }.filter { it.isNotEmpty() }
@@ -336,7 +337,10 @@ object HidKeyMap {
             val m = modifierNames[tokens[i].uppercase()] ?: return null
             modifier = modifier or m
         }
-        val base = keyTokenToStroke(tokens.last()) ?: return null
+        val last = tokens.last()
+        val base = keyTokenToStroke(last)
+            ?: modifierNames[last.uppercase()]?.let { KeyStroke(it, 0) } // 수정키 단독 (v0.2.9, 예: "SHIFT")
+            ?: return null
         return KeyStroke(modifier or base.modifier, base.keyCode)
     }
 

@@ -1,5 +1,6 @@
 package com.hoonyplus.macble
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -11,9 +12,11 @@ class SlackCommandsTest {
     fun `단축키 명령을 파싱한다`() {
         assertEquals(SlackCommands.LOG, SlackCommands.parse("!log"))
         assertEquals(SlackCommands.CONT, SlackCommands.parse("!cont"))
+        assertEquals(SlackCommands.WAKE, SlackCommands.parse("!wake"))
         // 앞뒤 공백·줄바꿈은 허용
         assertEquals(SlackCommands.LOG, SlackCommands.parse("  !log\n"))
         assertEquals(SlackCommands.CONT, SlackCommands.parse("!cont "))
+        assertEquals(SlackCommands.WAKE, SlackCommands.parse("  !wake\n"))
     }
 
     @Test
@@ -23,36 +26,60 @@ class SlackCommandsTest {
         assertNull(SlackCommands.parse("hello"))
         assertNull(SlackCommands.parse(""))
         assertNull(SlackCommands.parse("!log!cont"))
+        assertNull(SlackCommands.parse("!wake now"))
+        assertNull(SlackCommands.parse("!wakewake"))
+        assertNull(SlackCommands.parse("wake"))
+    }
+
+    @Test
+    fun `wake 는 대소문자를 가리지 않는다`() {
+        // v0.2.9: !wake 만 대소문자 무시(기존 !log·!cont 는 그대로 정확히 일치)
+        assertEquals(SlackCommands.WAKE, SlackCommands.parse("!WAKE"))
+        assertEquals(SlackCommands.WAKE, SlackCommands.parse("!Wake"))
+        assertEquals(SlackCommands.WAKE, SlackCommands.parse(" !wAkE \n"))
     }
 
     @Test
     fun `명령 단축키는 mac 스크립트의 단축어와 같다`() {
-        // mac/README.md: ⌃⇧E = Claude 로그 보내기(send-claude-log.sh), ⌃⌥Z = Claude 재개(continue-claude.sh)
-        assertEquals("CTRL+SHIFT+E", SlackCommands.LOG.spec)
+        // mac/README.md: ⌃⌥E = Claude 로그 보내기(send-claude-log.sh), ⌃⌥Z = Claude 재개(continue-claude.sh)
+        assertEquals("CTRL+ALT+E", SlackCommands.LOG.spec) // v0.2.9: v0.2.8 의 ⌃⇧E 에서 원복
         assertEquals("CTRL+ALT+Z", SlackCommands.CONT.spec)
-        // v0.2.8: E = 0x08, Z = 0x1D.
-        assertEquals(KeyStroke(HidModifier.CTRL or HidModifier.SHIFT, 0x08), HidKeyMap.parseShortcut(SlackCommands.LOG.spec))
+        assertEquals("SHIFT", SlackCommands.WAKE.spec)
+        // E = 0x08, Z = 0x1D.
+        assertEquals(KeyStroke(HidModifier.CTRL or HidModifier.ALT, 0x08), HidKeyMap.parseShortcut(SlackCommands.LOG.spec))
         assertEquals(KeyStroke(HidModifier.CTRL or HidModifier.ALT, 0x1D), HidKeyMap.parseShortcut(SlackCommands.CONT.spec))
+        assertEquals(KeyStroke(HidModifier.SHIFT, 0), HidKeyMap.parseShortcut(SlackCommands.WAKE.spec))
     }
 
     @Test
-    fun `log 단축키는 ALT 가 아니라 SHIFT 를 누른다`() {
+    fun `log 단축키는 ⌃⌥E 로 원복됐다`() {
         val stroke = HidKeyMap.parseShortcut(SlackCommands.LOG.spec)!!
-        // v0.2.7 까지의 ⌃⌥E 와 다른 조합
-        assertNotEquals(KeyStroke(HidModifier.CTRL or HidModifier.ALT, 0x08), stroke)
-        assertEquals(HidModifier.CTRL, stroke.modifier and HidModifier.ALT.inv() and HidModifier.CTRL)
-        assertEquals(0, stroke.modifier and HidModifier.ALT)
+        // v0.2.8 의 ⌃⇧E 와 다른 조합
+        assertNotEquals(KeyStroke(HidModifier.CTRL or HidModifier.SHIFT, 0x08), stroke)
+        assertEquals(HidModifier.CTRL or HidModifier.ALT, stroke.modifier)
+        assertEquals(0, stroke.modifier and HidModifier.SHIFT)
         assertEquals(0, stroke.modifier and HidModifier.GUI)
-        assertEquals(HidModifier.CTRL or HidModifier.SHIFT, stroke.modifier)
+        assertEquals(0x08, stroke.keyCode)
     }
 
     @Test
-    fun `log 단축키 HID 리포트에는 Ctrl+Shift+E 비트가 실린다`() {
+    fun `log 단축키 HID 리포트에는 Ctrl+Option+E 비트가 실린다`() {
         val stroke = HidKeyMap.parseShortcut(SlackCommands.LOG.spec)!!
         val report = HidKeyMap.reportFor(stroke.modifier, stroke.keyCode)
-        assertEquals(0x03, report[0].toInt() and 0xFF) // CTRL(0x01) | SHIFT(0x02)
+        assertEquals(0x05, report[0].toInt() and 0xFF) // CTRL(0x01) | ALT(0x04)
         assertEquals(0, report[1].toInt())
         assertEquals(0x08, report[2].toInt() and 0xFF) // E
-        assertEquals(HidKeyMap.parseShortcut("CTRL+SHIFT+E"), stroke)
+        assertEquals(HidKeyMap.parseShortcut("CTRL+ALT+E"), stroke)
+    }
+
+    @Test
+    fun `wake 는 Left Shift 단독 press 리포트만 만든다`() {
+        val stroke = HidKeyMap.parseShortcut(SlackCommands.WAKE.spec)!!
+        val report = HidKeyMap.reportFor(stroke.modifier, stroke.keyCode)
+        // Shift(0x02) 비트만, 키 코드 없음 → 문자·Enter 입력 없음
+        assertArrayEquals(byteArrayOf(0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), report)
+        assertEquals(0, stroke.keyCode)
+        assertEquals(HidModifier.SHIFT, stroke.modifier)
+        assertEquals(0, stroke.modifier and (HidModifier.CTRL or HidModifier.ALT or HidModifier.GUI or HidModifier.RIGHT_SHIFT))
     }
 }

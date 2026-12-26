@@ -151,7 +151,7 @@ say ""
 say "        $CMD_LOG"
 say ""
 say "   → 'Input From' 등은 그대로 둔다 (입력 없음)."
-say "   → 오른쪽 위 ⓘ (Shortcut Details) → Add Keyboard Shortcut → ⌃⇧E (Ctrl+Shift+E) 누르기"
+say "   → 오른쪽 위 ⓘ (Shortcut Details) → Add Keyboard Shortcut → ⌃⌥E (Ctrl+Option+E) 누르기"
 say ""
 say "2) '+' 로 새 단축어 → 이름을 'Claude 재개' 로 변경 → 'Run Shell Script' 추가"
 say "   → 스크립트 칸에 아래 한 줄을 그대로 붙여넣기:"
@@ -162,7 +162,7 @@ say "   → ⓘ → Add Keyboard Shortcut → ⌃⌥Z (Ctrl+Option+Z) 누르기"
 say ""
 say "3) 확인"
 say "   • Shortcuts 목록에서 두 단축어 옆에 키 조합이 보이면 끝."
-say "   • 맥북 아무 창에서나 ⌃⇧E 를 누르면 슬랙 #claude-remote 로 로그가 올라온다."
+say "   • 맥북 아무 창에서나 ⌃⌥E 를 누르면 슬랙 #claude-remote 로 로그가 올라온다."
 say "   • ⌃⌥Z 를 누르면 Terminal 새 창에서 claude --continue 가 실행된다."
 say "     (처음엔 macOS 가 'Shortcuts 이 Terminal 을 제어하려고 합니다' 를 물으면 허용)"
 say ""
@@ -184,7 +184,7 @@ if [ "$SKHD" -eq 1 ]; then
   SKHDRC="$HOME/.config/skhd/skhdrc"
   mkdir -p "$HOME/.config/skhd"
   BLOCK="# >>> macble claude shortcuts >>>
-ctrl + shift - e : $(quote_sh "$SCRIPT_DIR/send-claude-log.sh")
+ctrl + alt - e : $(quote_sh "$SCRIPT_DIR/send-claude-log.sh")
 ctrl + alt - z : $(quote_sh "$SCRIPT_DIR/continue-claude.sh")
 # <<< macble claude shortcuts <<<"
   if command -v python3 >/dev/null 2>&1 || [ -x /usr/bin/python3 ]; then

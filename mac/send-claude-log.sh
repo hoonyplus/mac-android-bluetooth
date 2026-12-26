@@ -1,7 +1,7 @@
 #!/bin/bash
 # send-claude-log.sh — Claude Code 최신 로그(마지막 어시스턴트 응답)를 Slack 로 보낸다.
 #
-# macOS 단축어(Shortcuts) 쪽 단축키 Ctrl+Shift+E 에 연결하는 스크립트.
+# macOS 단축어(Shortcuts) 쪽 단축키 Ctrl+Option+E 에 연결하는 스크립트.
 #   - ~/.claude/projects 아래에서 가장 최근에 수정된 세션 .jsonl 을 찾고
 #     (인자로 파일을 지정할 수 있음)
 #   - 마지막 어시스턴트 텍스트 블록을 뽑아 4,000자 안팎으로 잘라

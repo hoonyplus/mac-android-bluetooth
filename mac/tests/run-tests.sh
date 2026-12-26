@@ -298,7 +298,7 @@ OUT_INST="$(env HOME="$TMP/home" MACBLE_ALLOW_NON_MAC=1 MACBLE_CLAUDE_PROJECTS_D
 assert_contains "slack.env 템플릿 생성" "$OUT_INST" "템플릿 생성"
 assert_contains "Run Shell Script 줄 (로그)" "$OUT_INST" "/bin/bash '$SEND'"
 assert_contains "Run Shell Script 줄 (재개)" "$OUT_INST" "/bin/bash '$CONT'"
-assert_contains "키 조합 안내 E" "$OUT_INST" "Ctrl+Shift+E"
+assert_contains "키 조합 안내 E" "$OUT_INST" "Ctrl+Option+E"
 assert_contains "키 조합 안내 Z" "$OUT_INST" "Ctrl+Option+Z"
 assert_contains "Allow Running Scripts 안내" "$OUT_INST" "Allow Running Scripts"
 if [ -f "$TMP/home/.macble/slack.env" ]; then ok "slack.env 파일 생성됨"; else ng "slack.env 파일 생성됨"; fi

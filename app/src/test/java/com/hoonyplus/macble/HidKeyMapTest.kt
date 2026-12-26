@@ -124,6 +124,9 @@ class HidKeyMapTest {
         assertEquals(KeyStroke(HidModifier.NONE, HidKeyMap.KEY_ESC), HidKeyMap.parseShortcut("ESC"))
         assertEquals(KeyStroke(HidModifier.ALT, HidKeyMap.KEY_LEFT), HidKeyMap.parseShortcut("OPT+LEFT"))
         assertNull(HidKeyMap.parseShortcut("NOPE+K"))
+        // v0.2.9: 수정키 이름 단독은 키 코드 0 인 수정키 탭
+        assertEquals(KeyStroke(HidModifier.SHIFT, 0), HidKeyMap.parseShortcut("SHIFT"))
+        assertNull(HidKeyMap.parseShortcut("NOPE"))
     }
 
     @Test
