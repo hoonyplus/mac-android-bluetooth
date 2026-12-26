@@ -1,10 +1,11 @@
-# mac-android-bluetooth (MacBLE) v0.3.0
+# mac-android-bluetooth (MacBLE) v0.3.1
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **블루투스 HID 키보드**로 만들어
 맥북·아이폰에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
-- 💻 **맥북 쪽 단축키 스크립트** — ⌃⌥E 클로드 로그→슬랙 전송, ⌃⌥Z `claude --continue` 재개: [mac/README.md](mac/README.md)
+- 💻 **맥북 쪽 단축키 스크립트** — ⌃⌥E 클로드 로그→슬랙 전송, ⌃⌥T Teams 웹훅 전송, ⌃⌥Z `claude --continue` 재개: [mac/README.md](mac/README.md)
 - **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
+- **v0.3.1 — `!teams`(⌃⌥T) 추가**: Slack 에서 **`!teams`**(앞뒤 공백 허용·대소문자 무시)를 보내면 **⌃⌥T (`CTRL+ALT+T`)** 단축키를 보내 맥북의 Teams 웹훅 로그 전송 스크립트(`mac/send-claude-log-teams.sh`)를 실행합니다. `!log`(⌃⌥E)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock` 은 그대로입니다. 아래 "v0.3.1 변경 사항" 참고.
 - **v0.3.0 — `!unlock`(기기 암호화 저장 맥북 잠금해제) · 앱 UI 암호 설정**: 메인 화면 **"맥북 잠금해제 암호"** 섹션에서 맥북 잠금해제 암호를 입력해 **Android Keystore(AES-256/GCM)로 기기에만 암호화 저장**하고, Slack 에서 **`!unlock`**(앞뒤 공백 허용·대소문자 무시)을 보내면 **Left Shift → 1500ms 대기 → ASCII 직접 매핑으로 암호 → Enter** 순서로 잠금을 풉니다. `!log`(⌃⌥E)·`!wake`(Left Shift 단독)는 v0.2.9 그대로입니다. 아래 "v0.3.0 변경 사항" 참고.
 - **v0.2.9 — `!wake` 추가 · `!log` 단축키 ⌃⌥E 원복**: `!wake`(앞뒤 공백 허용·대소문자 무시)를 받으면 **Left Shift 단독 1회 press→release** 만 보내 문자·Enter 입력 없이 macOS 화면 보호기 idle 타이머만 리셋합니다. v0.2.8 에서 ⌃⇧E 로 바뀌었던 `!log` 는 맥북 Shortcuts 단축어 키에 맞춰 **⌃⌥E**(Ctrl+Option+E) 로 되돌렸습니다(`!cont` → ⌃⌥Z 그대로). 아래 "v0.2.9 변경 사항" 참고.
 - **v0.2.8 — (이전 버전) `!log` 단축키를 ⌃⇧E(Ctrl+Shift+E)로 변경**했다가 v0.2.9 에서 ⌃⌥E 로 원복했습니다.
@@ -14,6 +15,18 @@
   - `BLE HID` = **HID over GATT (HoG)** — `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` 로 HID Service(`0x1812`)를 광고해 Classic Bluetooth 를 완전히 우회합니다. macOS·iOS 호환을 노립니다.
   - `Classic HID` = 기존 `BluetoothHidDevice`(Classic BT) 방식.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
+
+## v0.3.1 변경 사항 — `!teams`(⌃⌥T) 추가 · Teams 웹훅 로그 전송
+
+배경: 맥북 쪽에 Teams 웹훅으로 Claude 로그를 보내는 스크립트(`mac/send-claude-log-teams.sh`, 단축어 ⌃⌥T)가 추가되어, Slack 에서 한 줄 **`!teams`** 로 실행할 수 있게 앱에 단축키 명령을 추가했습니다.
+
+- **`SlackCommands.kt`**: `TEAMS = SlackShortcutCommand("!teams", "CTRL+ALT+T")` 추가 — 앞뒤 공백 허용·대소문자 무시(`!TEAMS`, `!Teams` 등). `all`·`caseInsensitive` 에 포함되어 현재 HID 모드(BLE/Classic)의 `sendShortcut` 으로 ⌃⌥T를 보냅니다. 명령 텍스트는 입력하지 않으며 에코 가드에 걸리지 않습니다.
+- **앱 UI (`MainActivity.kt`)**: Slack 안내 문구에 `!teams → ⌃⌥T` 추가. 앱 로그에는 기존과 같은 형식으로 `단축키 명령 !teams → CTRL+ALT+T (BLE HID)` 가 남습니다.
+- **그대로인 것**: `!log` → ⌃⌥E, `!cont` → ⌃⌥Z, `!wake` → `SHIFT`, `!unlock` → 저장된 잠금해제 암호(Shift → 1500ms → ASCII 직접 매핑 → Enter), 한/영 자동 전환, 에코 방지, 고정 서명키·고정 링크 — 건드리지 않았습니다.
+- **단위 테스트**: `SlackCommandsTest` 에 `!teams` 파싱(대소문자 무시·앞뒤 공백·명령 아닌 메시지) 1건, `!teams` → `CTRL+ALT+T`(HID 리포트 0x05·0x17, 기존 `!log`·`!cont` 와 키가 다름) 1건 추가 — 기존 포함 **총 77건 통과**.
+- **버전**: versionName `0.3.1` / versionCode `13`, 헤더 `MacBLE v0.3.1`.
+
+**S7 설치·확인 순서 (v0.3.1)**: 기존 앱 **덮어쓰기 설치**(같은 고정 서명 — 토큰·설정 유지) → 헤더 `MacBLE v0.3.1` 확인 → `BLE HID 시작` → 맥북 Shortcuts 의 Teams 로그 단축어가 **⌃⌥T** 로 등록돼 있는지 확인 → Slack `#claude-remote` 에 `!teams` 를 보내 로그에 `단축키 명령 !teams → CTRL+ALT+T` 가 찍히고 Teams 채널에 `[claude log] …` 카드가 오는지 확인합니다.
 
 ## v0.3.0 변경 사항 — `!unlock`(기기 암호화 저장 맥북 잠금해제) · 앱 UI 암호 설정
 
@@ -217,10 +230,10 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.3.0 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.0/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.0/macble-v0.3.0-debug.apk>)
-  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.3.0 파일이 내려옵니다.
-  - 이전 릴리스 v0.2.9: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.2.9>
+- **v0.3.1 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.1/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.1/macble-v0.3.1-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.3.1 파일이 내려옵니다.
+  - 이전 릴리스 v0.3.0: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.3.0>
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -331,7 +344,7 @@ Slack 앱 설정이 필요합니다.
    - `subtype` 이 있는 메시지(편집·삭제·`channel_join` 등), **다른 봇**의 메시지, 다른 채널 메시지는 무시합니다.
    - **우리 봇(`claude-bt`)이 보낸 메시지도 입력합니다**(v0.2.6) — Bot Token `auth.test` 로 확인한 봇 ID + 폴백 상수 `B0CV8BEHW1H`/`U0B5ULEL9N2`.
    - 방금 입력한 글과 같은 내용이 **6초 안에** 돌아오면 에코로 보고 다시 입력하지 않습니다(`SlackEchoGuard`, v0.2.6).
-   - 메시지가 정확히 `!log` 이면 ⌃⌥E(v0.2.9), `!cont` 이면 ⌃⌥Z, `!wake`(대소문자 무시)이면 Left Shift 단독 단축키만 보냅니다(`SlackCommands`, v0.2.6 — 텍스트로 입력하지 않음). v0.3.0: `!unlock`(대소문자 무시)이면 저장된 맥북 잠금해제 암호를 Shift → 1500ms → ASCII 직접 매핑 → Enter 로 보냅니다(미설정·보낼 수 없는 문자면 아무 키도 보내지 않음).
+   - 메시지가 정확히 `!log` 이면 ⌃⌥E(v0.2.9), `!teams`(대소문자 무시)이면 ⌃⌥T(v0.3.1), `!cont` 이면 ⌃⌥Z, `!wake`(대소문자 무시)이면 Left Shift 단독 단축키만 보냅니다(`SlackCommands`, v0.2.6 — 텍스트로 입력하지 않음). v0.3.0: `!unlock`(대소문자 무시)이면 저장된 맥북 잠금해제 암호를 Shift → 1500ms → ASCII 직접 매핑 → Enter 로 보냅니다(미설정·보낼 수 없는 문자면 아무 키도 보내지 않음).
    - 연결은 30초마다 `{"type":"ping"}` 을 보내 유지하고, 끊기면 새 WSS URL 로 자동 재연결합니다.
    - 화면이 꺼져도 유지되도록 **Foreground Service**(`connectedDevice`)로 동작합니다.
      Android 13+ 에서는 알림 권한(`POST_NOTIFICATIONS`)을 허용해야 상태 알림이 보입니다.
@@ -382,7 +395,7 @@ Slack 앱 설정이 필요합니다.
 - `events_api` → `payload.event`: `type == "message"`, `channel == Channel ID`, `subtype` 없음, 비어 있지 않은 `text` 만 처리.
   - v0.2.6: `bot_id` 가 있어도 **우리 봇**이면 통과(`SlackMessageFilter` — `auth.test` 로 얻은 `bot_id`/`user_id` + 폴백 상수 `B0CV8BEHW1H`/`U0B5ULEL9N2`), 다른 봇 메시지는 무시.
   - v0.2.6: 방금 입력한 글과 같은 메시지가 6초 안에 돌아오면 에코로 보고 무시(`SlackEchoGuard`). 판정 창은 타이핑 완료(`sendText` `onFinished`) 시점부터 센다.
-  - v0.2.6: `!log` → `CTRL+ALT+E`, `!cont` → `CTRL+ALT+Z` 단축키 전송(`SlackCommands`, 현재 HID 모드의 `sendShortcut`). v0.2.8 에서 `!log` 는 `CTRL+SHIFT+E` 로 바뀌었다가 v0.2.9 에서 `CTRL+ALT+E` 로 원복. v0.2.9: `!wake` → `SHIFT`(Left Shift 단독). v0.3.0: `!unlock` → `sendUnlockSequence`(Shift → 1500ms → ASCII 직접 매핑 → Enter, 원문 미로깅).
+  - v0.2.6: `!log` → `CTRL+ALT+E`, `!cont` → `CTRL+ALT+Z` 단축키 전송(`SlackCommands`, 현재 HID 모드의 `sendShortcut`). v0.2.8 에서 `!log` 는 `CTRL+SHIFT+E` 로 바뀌었다가 v0.2.9 에서 `CTRL+ALT+E` 로 원복. v0.2.9: `!wake` → `SHIFT`(Left Shift 단독). v0.3.0: `!unlock` → `sendUnlockSequence`(Shift → 1500ms → ASCII 직접 매핑 → Enter, 원문 미로깅). v0.3.1: `!teams` → `CTRL+ALT+T`(대소문자 무시).
 - `event_id` 중복 제거(최근 200건), `disconnect`·`pong.refresh_requested` 시 재연결
 - 지수 백오프(1→2→4→8→16→30초)로 재연결, 토큰 오류는 재시도하지 않고 오류 표시
 
@@ -415,8 +428,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -429,7 +442,7 @@ git push origin v0.3.0
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.3.0` / versionCode `12`
+- versionName `0.3.1` / versionCode `13`
 
 ## 폴더 구조
 
@@ -442,7 +455,7 @@ app/src/main/java/com/hoonyplus/macble/
   HidKeyMap.kt             US 배열·한글 두벌식 HID 키 매핑, 단축키 파서, 리포트 생성
   SlackEchoGuard.kt        (v0.2.6) 에코 방지 — 방금 입력한 글과 같은 메시지가 6초 안에 돌아오면 무시
   SlackMessageFilter.kt    (v0.2.6) 우리 봇 메시지 허용·다른 봇/subtype 무시 판정
-  SlackCommands.kt         (v0.2.6, v0.2.9, v0.3.0) Slack 단축키 명령 `!log`(⌃⌥E)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock` 파싱
+  SlackCommands.kt         (v0.2.6, v0.2.9, v0.3.0, v0.3.1) Slack 단축키 명령 `!log`(⌃⌥E)·`!teams`(⌃⌥T)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock` 파싱
   UnlockSequence.kt        (v0.3.0) `!unlock` 순수 로직 — Shift → 1500ms → ASCII 직접 매핑 → Enter, 미설정/보낼 수 없음 판정, 원문 없는 로그 문구
   UnlockSecretStore.kt     (v0.3.0) 맥북 잠금해제 암호 — Android Keystore AES-256/GCM 기기 내 암호화 저장
   SlackSocketManager.kt    apps.connections.open + WebSocket + 이벤트 처리 (+ auth.test 로 우리 봇 ID 확인)
@@ -458,7 +471,7 @@ app/src/test/java/com/hoonyplus/macble/CrashReportTest.kt  크래시 리포트·
 app/src/test/java/com/hoonyplus/macble/BleHidDescriptorTest.kt  (v0.2.5) HoG 상수·Report Reference·광고 패킷 크기 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackEchoGuardTest.kt  (v0.2.6) 에코 방지(6초 창) 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackMessageFilterTest.kt  (v0.2.6) 봇 메시지 판정 단위 테스트
-app/src/test/java/com/hoonyplus/macble/SlackCommandsTest.kt  (v0.2.6, v0.2.9, v0.3.0) 단축키 명령 파싱·⌃⌥E·`!wake` Shift 단독·`!unlock` 단위 테스트
+app/src/test/java/com/hoonyplus/macble/SlackCommandsTest.kt  (v0.2.6, v0.2.9, v0.3.0, v0.3.1) 단축키 명령 파싱·⌃⌥E·`!teams` ⌃⌥T·`!wake` Shift 단독·`!unlock` 단위 테스트
 app/src/test/java/com/hoonyplus/macble/UnlockSequenceTest.kt  (v0.3.0) `!unlock` 시퀀스 순서·미설정 무시·Ctrl+Space 미개입·원문 미로깅 단위 테스트
 app/src/test/java/com/hoonyplus/macble/InputSourcePlanTest.kt  (v0.2.7) 입력 소스 구간·전환 계획·상태 추적 단위 테스트
 legacy/mac_server.py       (레거시) Android 8 BLE GATT 서버 — 지금은 불필요
@@ -471,6 +484,7 @@ s7-lineageos/              (참고) Galaxy S7 LineageOS 설치 도우미 (Window
 - **v0.2.5 에서 같은 메시지가 무한 반복(에코)**: v0.2.6 의 `SlackEchoGuard` 가 방금 입력한 글과 같은 메시지가 6초 안에 돌아오면 무시합니다. 로그에 `에코 무시: …` 가 찍힙니다. 맥북 Slack 창이 앞에 있어도 루프가 생기지 않습니다.
 - **한글이 입력되지 않거나 다른 글자가 됨**: 맥북 입력 소스를 `한국어 두벌식`으로 두세요. 영문·숫자·기호는 `영문(ABC)`일 때 정확합니다(한 입력 소스만 활성). v0.2.7 부터는 `한/영 입력 소스 자동 전환` 이 켜져 있으면 자동으로 전환합니다.
 - **v0.2.7 자동 전환에서 영문이 한글로(또는 그 반대로) 찍힘**: 맥북 **시스템 설정 > 키보드 > 키보드 단축키 > 입력 소스** 의 "이전 입력 소스 선택"이 **⌃Space** 인지 확인하고, 입력 소스를 손으로 바꿨다면 원래 소스로 되돌리거나 현재 소스와 같은 종류의 메시지를 한 번 보내 기억값을 맞추세요. 토글을 꺼서 수동 모드로 쓸 수도 있습니다.
+- **`!teams` 가 동작하지 않음**: 메시지 전체가 정확히 `!teams` 여야 합니다(앞뒤 공백 허용·대소문자 무시). 맥북 Shortcuts 앱에 Teams 로그 단축어(`send-claude-log-teams.sh`)가 **⌃⌥T** 로 등록돼 있고 `~/.macble/teams.env` 에 웹훅 URL 이 있어야 합니다([mac/README.md](mac/README.md)). 로그에 `단축키 명령 !teams → CTRL+ALT+T` 가 찍히는지 확인하세요.
 - **`!log` / `!cont` 가 동작하지 않음**: 메시지 전체가 정확히 `!log` / `!cont` 여야 합니다(앞뒤 공백 허용). 맥북 Shortcuts 앱에 ⌃⌥E(`!log`)·⌃⌥Z(`!cont`) 단축어가 등록돼 있고 `Allow Running Scripts` 가 켜져 있어야 합니다([mac/README.md](mac/README.md)). v0.2.8 은 `!log` 에 ⌃⇧E 를 보내므로 단축어가 ⌃⌥E 라면 v0.2.9 이상으로 올리세요(v0.2.7·v0.2.9 는 ⌃⌥E).
 - **`!wake` 를 보내도 화면 보호기가 안 풀림**: `!wake` 는 Left Shift 단독 탭으로 idle 타이머만 리셋합니다(로그인 잠금 해제·암호 입력 아님). 로그에 `단축키 명령 !wake → SHIFT` 가 찍히는지 확인하세요.
 - **`!unlock` 이 아무것도 안 함**: 앱 로그에 `잠금해제 암호 미설정 (!unlock 무시)` 이면 앱의 **맥북 잠금해제 암호** 섹션에서 먼저 `저장`(`설정됨`)을 하세요. `단축키 명령 !unlock` 대신 `잠금해제 명령 !unlock 실행 (암호 전송 완료, N자)` 가 보이면 정상 전송입니다. 맥북 입력 소스가 한글(두벌식)이면 ASCII 키가 한글로 찍힐 수 있으니 `영문(ABC)` 상태에서 쓰세요(이 명령은 `Ctrl+Space` 자동 전환을 하지 않습니다). 화면 보호기 깨우기 뒤 암호 칸 포커스가 늦으면 1500ms 대기가 충분하지 않을 수 있습니다.

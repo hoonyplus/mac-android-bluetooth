@@ -8,6 +8,8 @@ package com.hoonyplus.macble
  *
  * - `!log`  → `CTRL+ALT+E` (⌃⌥E): `mac/send-claude-log.sh` — 최근 Claude Code 로그를 슬랙으로 전송
  *   (v0.2.9: v0.2.8 의 ⌃⇧E 에서 ⌃⌥E 로 원복. 맥북 Shortcuts 단축어 키 ⌃⌥E 와 맞춘다.)
+ * - `!teams` (v0.3.1) → `CTRL+ALT+T` (⌃⌥T): `mac/send-claude-log-teams.sh` — 최근 Claude Code 로그를 Teams 웹훅으로 전송
+ *   (앞뒤 공백 허용, 대소문자 무시)
  * - `!cont` → `CTRL+ALT+Z` (⌃⌥Z): `mac/continue-claude.sh` — Terminal 에서 `claude --continue` 재개
  * - `!wake` → `SHIFT` (Left Shift 단독 1회, v0.2.9): 문자·Enter 입력 없이
  *   macOS 화면 보호기 idle 타이머만 리셋한다 (앞뒤 공백 허용, 대소문자 무시).
@@ -20,6 +22,12 @@ data class SlackShortcutCommand(val command: String, val spec: String)
 object SlackCommands {
     /** `!log` → ⌃⌥E. `HidModifier.ALT` 는 macOS Option 키다. (v0.2.9 원복) */
     val LOG = SlackShortcutCommand("!log", "CTRL+ALT+E")
+
+    /**
+     * `!teams` → ⌃⌥T (v0.3.1). Teams 웹훅 로그 전송 스크립트(⌃⌥T)와 같은 단축키.
+     * 앞뒤 공백 허용, 대소문자 무시.
+     */
+    val TEAMS = SlackShortcutCommand("!teams", "CTRL+ALT+T")
 
     /** `!cont` → ⌃⌥Z. */
     val CONT = SlackShortcutCommand("!cont", "CTRL+ALT+Z")
@@ -37,14 +45,14 @@ object SlackCommands {
      */
     val UNLOCK = SlackShortcutCommand("!unlock", "")
 
-    val all: List<SlackShortcutCommand> = listOf(LOG, CONT, WAKE, UNLOCK)
+    val all: List<SlackShortcutCommand> = listOf(LOG, TEAMS, CONT, WAKE, UNLOCK)
 
-    /** 대소문자를 가리지 않는 명령: v0.2.9 `!wake`, v0.3.0 `!unlock`. `!log`·`!cont` 는 정확히 일치. */
-    private val caseInsensitive: Set<SlackShortcutCommand> = setOf(WAKE, UNLOCK)
+    /** 대소문자를 가리지 않는 명령: v0.2.9 `!wake`, v0.3.0 `!unlock`, v0.3.1 `!teams`. `!log`·`!cont` 는 정확히 일치. */
+    private val caseInsensitive: Set<SlackShortcutCommand> = setOf(TEAMS, WAKE, UNLOCK)
 
     /**
      * 메시지 전체가 명령이면(앞뒤 공백 무시) 그 명령을, 아니면 null.
-     * `!wake`(v0.2.9)·`!unlock`(v0.3.0) 은 대소문자 무시, `!log`·`!cont` 는 기존처럼 정확히 일치.
+     * `!teams`(v0.3.1)·`!wake`(v0.2.9)·`!unlock`(v0.3.0) 은 대소문자 무시, `!log`·`!cont` 는 기존처럼 정확히 일치.
      */
     fun parse(text: String): SlackShortcutCommand? {
         val trimmed = text.trim()

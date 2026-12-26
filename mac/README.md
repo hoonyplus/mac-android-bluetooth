@@ -22,7 +22,7 @@
              └────────────────────────────────────────────────────────────────┘
 ```
 
-- 앱에서 Slack 메시지가 정확히 `!log` 이면 ⌃⌥E, `!cont` 이면 ⌃⌥Z, `!wake`(앞뒤 공백 허용·대소문자 무시)이면 **Left Shift 단독 1회 press→release** 를 발사합니다(MacBLE **v0.2.9** — `SlackCommands.kt`). ⌃⌥E 는 v0.2.7 과 v0.2.9 이후 기준입니다(v0.2.8 은 ⌃⇧E). `!wake` 는 문자·Enter 를 입력하지 않고 macOS 화면 보호기 idle 타이머만 리셋합니다. 명령 텍스트는 타이핑하지 않으며, 현재 HID 모드(BLE/Classic)의 `sendShortcut` 으로 보냅니다.
+- 앱에서 Slack 메시지가 정확히 `!log` 이면 ⌃⌥E, `!teams`(앞뒤 공백 허용·대소문자 무시)이면 ⌃⌥T(v0.3.1), `!cont` 이면 ⌃⌥Z, `!wake`(앞뒤 공백 허용·대소문자 무시)이면 **Left Shift 단독 1회 press→release** 를 발사합니다(MacBLE **v0.3.1** — `SlackCommands.kt`). ⌃⌥E 는 v0.2.7 과 v0.2.9 이후 기준입니다(v0.2.8 은 ⌃⇧E). `!wake` 는 문자·Enter 를 입력하지 않고 macOS 화면 보호기 idle 타이머만 리셋합니다. 명령 텍스트는 타이핑하지 않으며, 현재 HID 모드(BLE/Classic)의 `sendShortcut` 으로 보냅니다.
 - `#claude-remote`(채널 ID `C0CVBMWSUKV`)는 이미 비공개 채널이고, 봇 `claude-bt`에 `chat:write` 권한이 있는 구성입니다.
 - 로그 메시지는 봇이 보내므로 `bot_id` 가 붙습니다. MacBLE **v0.2.6** 부터는 **우리 봇 메시지도 HID 로 입력**되며(`SlackMessageFilter.kt`), 맥북 Slack 창이 앞에 있을 때 그 글이 되돌아와 생기는 자기 에코 루프는 `SlackEchoGuard.kt`(6초 창)가 막습니다.
 
@@ -282,8 +282,9 @@ brew services start skhd
 
 ## 앱 쪽 (구현됨)
 
-이 폴더는 맥북 쪽만 다룹니다. MacBLE 앱(v0.2.6~v0.2.9)에서 슬랙 한 줄로 끝까지 연결됩니다:
+이 폴더는 맥북 쪽만 다룹니다. MacBLE 앱(v0.2.6~v0.3.1)에서 슬랙 한 줄로 끝까지 연결됩니다:
 
-- `#claude-remote` 에 **`!log`** 메시지 → ⌃⌥E 단축키를 발사 (로그 전송, v0.2.9 에서 ⌃⌥E 원복 — v0.2.8 은 ⌃⇧E)
+- `#claude-remote` 에 **`!log`** 메시지 → ⌃⌥E 단축키를 발사 (Slack 로그 전송, v0.2.9 에서 ⌃⌥E 원복 — v0.2.8 은 ⌃⇧E)
+- **`!teams`** 메시지 → ⌃⌥T 단축키를 발사 (Teams 웹훅 로그 전송 `send-claude-log-teams.sh`, 앞뒤 공백 허용·대소문자 무시, v0.3.1)
 - **`!wake`** 메시지 → Left Shift 단독 1회를 발사 (문자·Enter 입력 없음, 화면 보호기 idle 타이머 리셋, v0.2.9)
 - **`!cont`** 메시지 → ⌃⌥Z 단축키를 발사 (`claude --continue` 재개)

@@ -17,6 +17,8 @@ class SlackCommandsTest {
         assertEquals(SlackCommands.LOG, SlackCommands.parse("  !log\n"))
         assertEquals(SlackCommands.CONT, SlackCommands.parse("!cont "))
         assertEquals(SlackCommands.WAKE, SlackCommands.parse("  !wake\n"))
+        assertEquals(SlackCommands.TEAMS, SlackCommands.parse("!teams"))
+        assertEquals(SlackCommands.TEAMS, SlackCommands.parse("  !teams\n"))
     }
 
     @Test
@@ -60,9 +62,43 @@ class SlackCommandsTest {
     }
 
     @Test
+    fun `teams 명령은 앞뒤 공백과 대소문자를 가리지 않는다`() {
+        // v0.3.1: !teams → ⌃⌥T (Teams 웹훅 로그 전송). 앞뒤 공백 허용·대소문자 무시.
+        assertEquals(SlackCommands.TEAMS, SlackCommands.parse("!teams"))
+        assertEquals(SlackCommands.TEAMS, SlackCommands.parse("!TEAMS"))
+        assertEquals(SlackCommands.TEAMS, SlackCommands.parse("!Teams"))
+        assertEquals(SlackCommands.TEAMS, SlackCommands.parse("  !tEaMs \n"))
+        // 명령이 아닌 메시지는 null
+        assertNull(SlackCommands.parse("!teams now"))
+        assertNull(SlackCommands.parse("!teamsme"))
+        assertNull(SlackCommands.parse("teams"))
+        assertNull(SlackCommands.parse("!teams!wake"))
+        assertNull(SlackCommands.parse("!team"))
+    }
+
+    @Test
+    fun `teams 단축키는 Ctrl+Option+T 이고 다른 명령과 겹치지 않는다`() {
+        assertEquals("CTRL+ALT+T", SlackCommands.TEAMS.spec)
+        // T = 0x17 (a=0x04 + 19)
+        val stroke = HidKeyMap.parseShortcut(SlackCommands.TEAMS.spec)!!
+        assertEquals(KeyStroke(HidModifier.CTRL or HidModifier.ALT, 0x17), stroke)
+        // HID 리포트: CTRL(0x01) | ALT(0x04) = 0x05, 키 코드 0x17
+        val report = HidKeyMap.reportFor(stroke.modifier, stroke.keyCode)
+        assertEquals(0x05, report[0].toInt() and 0xFF)
+        assertEquals(0, report[1].toInt())
+        assertEquals(0x17, report[2].toInt() and 0xFF)
+        // 기존 명령(!log ⌃⌥E, !cont ⌃⌥Z)과 키가 다르다
+        assertNotEquals(SlackCommands.LOG.spec, SlackCommands.TEAMS.spec)
+        assertNotEquals(SlackCommands.CONT.spec, SlackCommands.TEAMS.spec)
+        assertNotEquals(HidKeyMap.parseShortcut(SlackCommands.LOG.spec), stroke)
+        assertNotEquals(HidKeyMap.parseShortcut(SlackCommands.CONT.spec), stroke)
+    }
+
+    @Test
     fun `명령 단축키는 mac 스크립트의 단축어와 같다`() {
         // mac/README.md: ⌃⌥E = Claude 로그 보내기(send-claude-log.sh), ⌃⌥Z = Claude 재개(continue-claude.sh)
         assertEquals("CTRL+ALT+E", SlackCommands.LOG.spec) // v0.2.9: v0.2.8 의 ⌃⇧E 에서 원복
+        assertEquals("CTRL+ALT+T", SlackCommands.TEAMS.spec) // v0.3.1: Teams 웹훅 로그 전송
         assertEquals("CTRL+ALT+Z", SlackCommands.CONT.spec)
         assertEquals("SHIFT", SlackCommands.WAKE.spec)
         // E = 0x08, Z = 0x1D.
