@@ -1,11 +1,12 @@
-# mac/ — 맥북(Claude Code) ↔ Slack 원격 제어 단축키 스크립트
+# mac/ — 맥북(Claude Code) ↔ Slack 원격 제어 · Teams 웹훅 로그 전송 단축키 스크립트
 
 갤럭시 S7의 **MacBLE**(BLE HID 키보드)이 슬랙 `#claude-remote`에 온 메시지를 맥북에 타이핑하는 구성에서,
-**맥북 쪽에서 하는 일** 두 가지를 단축키로 묶는 스크립트입니다.
+**맥북 쪽에서 하는 일**을 단축키로 묶은 스크립트입니다 — Slack 로그 전송 **⌃⌥E**, Claude 재개 **⌃⌥Z**, 선택으로 Teams 웹훅 로그 전송 **⌃⌥T**.
 
 | 단축키 | 이름 | 하는 일 |
 |---|---|---|
 | **⌃⌥E** (`Ctrl+Option+E`) | Claude 로그 보내기 | 맥북에서 Claude Code의 **가장 최근 세션 로그**를 읽어 마지막 응답을 슬랙 `#claude-remote`로 보낸다. 터미널 전환 없음. |
+| **⌃⌥T** (`Ctrl+Option+T`, 선택) | Claude 로그 보내기 (Teams) | 최신 세션 로그의 마지막 응답을 **Teams 웹훅(Adaptive Card)** 으로 보낸다. (`send-claude-log-teams.sh`, 웹훅 URL 은 `~/.macble/teams.env`) |
 | **⌃⌥Z** (`Ctrl+Option+Z`) | Claude 재개 | Terminal 새 창을 열어 직전 세션을 `claude --continue` 로 이어서 띄운다. |
 
 > **v0.2.9 부터 `!log` 단축키는 ⌃⌥E (`Ctrl+Option+E`) 입니다.** v0.2.8 에서 잠시 ⌃⇧E(`Ctrl+Shift+E`)였다가 v0.2.9 에서 맥북 Shortcuts 단축어 키(⌃⌥E)에 맞춰 ⌃⌥E 로 되돌렸습니다. 앱(MacBLE v0.2.9)도 `!log` 에 ⌃⌥E 를, `!wake` 에 Left Shift 단독을 보냅니다.
@@ -16,6 +17,7 @@
              ┌─────────────────────────────────────────────────┴──────────────┐
              │ ⌃⌥E : send-claude-log.sh ─► ~/.claude/projects/**/*.jsonl 최신  │
              │       ─► 마지막 어시스턴트 응답 4,000자 안팎 ─► Slack chat.postMessage │
+             │ ⌃⌥T : send-claude-log-teams.sh ─► 같은 로그 ─► Teams 웹훅 카드  │
              │ ⌃⌥Z : continue-claude.sh ─► Terminal 새 창에서 claude --continue    │
              └────────────────────────────────────────────────────────────────┘
 ```
