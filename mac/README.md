@@ -29,9 +29,11 @@
 | 파일 | 설명 |
 |---|---|
 | `send-claude-log.sh` | 최신 Claude Code 로그 → 마지막 어시스턴트 응답 → Slack `chat.postMessage` (curl) |
+| `send-claude-log-teams.sh` | 최신 Claude Code 로그 → 마지막 어시스턴트 응답 → Teams 웹훅(Adaptive Card JSON, curl) |
 | `continue-claude.sh` | Terminal 새 창을 열어 최신 세션의 작업 폴더에서 `claude --continue` 실행 |
 | `claude_logs.py` | 로그 선택·JSONL 파싱·잘라내기·mrkdwn 이스케이프 (jq 없이 python3만 사용) |
 | `install-shortcuts.sh` | 준비물 확인, `~/.macble/slack.env` 템플릿(600), Shortcuts GUI 등록 안내 출력 |
+| `install-teams-log.sh` | 한 줄 설치: `~/.macble/` 로 `claude_logs.py`·`send-claude-log-teams.sh` 내려받기, `teams.env` 템플릿(600), Shortcuts 등록 안내 |
 | `tests/run-tests.sh` | 로컬 테스트 (fixture 로 파싱/잘라내기/가짜 curl·osascript 검증) |
 | `README.md` | 이 문서 |
 
@@ -143,6 +145,55 @@ Shortcuts(단축어) 앱을 연 뒤:
 3. 첫 실행 때 macOS가 **"Shortcuts 이(가) Terminal을(를) 제어하려고 합니다"** 를 물으면 **허용**하세요. 이미 거부했다면: 시스템 설정 → 개인정보 보호 및 보안 → **자동화** → `Shortcuts`(또는 실행 주체)의 `Terminal` 을 켜세요.
 4. 성공·실패는 `~/.macble/continue-claude.log` 에 남습니다.
 
+## Teams 웹훅으로 보내기 (선택)
+
+같은 Claude 로그를 Slack 대신(또는 함께) **Teams 채널**로 보내는 변형입니다.
+Teams 채널의 Power Automate Workflows 웹훅(또는 일반 Incoming Webhook) URL 하나만 있으면 됩니다.
+
+### 설치 (맥북 터미널에 한 줄)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hoonyplus/mac-android-bluetooth/main/mac/install-teams-log.sh | bash
+```
+
+이 스크립트가 하는 일: `~/.macble`(700) 준비 → `claude_logs.py`·`send-claude-log-teams.sh` 를
+`~/.macble/` 로 내려받기 → `~/.macble/teams.env` 템플릿(600) 생성(이미 있으면 덮어쓰지 않음) →
+최신 로그로 `--dry-run` 점검 → Shortcuts 앱 등록 안내 출력.
+
+### 웹훅 URL 저장 — `~/.macble/teams.env` (권한 600)
+
+웹훅 URL 을 클립보드에 복사한 뒤 한 줄 실행(URL 은 화면·히스토리에 남지 않게 `pbpaste` 사용):
+
+```bash
+(umask 077; printf 'MACBLE_TEAMS_WEBHOOK_URL=%s\n' "$(pbpaste | tr -d '\r\n')" > "$HOME/.macble/teams.env"; chmod 600 "$HOME/.macble/teams.env")
+```
+
+- **웹훅 URL(특히 `sig=` 쿼리)은 공개 저장소·채팅·커밋 메시지 어디에도 남기지 마세요.** 이 파일은 저장소 밖(`~/`)에 있고 `.gitignore`(`mac/*.env`) 대상입니다.
+- 스크립트는 URL 을 `curl -K -`(stdin) 로만 넘기고, 실패 로그·오류 문구에서는 URL·호스트·`sig` 값을 마스킹합니다.
+
+### Shortcuts 앱 등록
+
+설치 스크립트가 출력하는 순서대로: Shortcuts 앱 → 설정(⌘,) → Advanced → `Allow Running Scripts` 켜기 →
+새 단축어 → `Run Shell Script` 추가 → 스크립트 칸에 한 줄:
+
+```bash
+/bin/bash "$HOME/.macble/send-claude-log-teams.sh"
+```
+
+→ ⓘ → `Add Keyboard Shortcut` (예: ⌃⌥T, ⌃⌥E 는 Slack 로그용으로 이미 사용).
+
+### 직접 실행 / 미리보기
+
+```bash
+# 보내지 않고 Adaptive Card JSON 만 미리보기 (URL 없어도 됨)
+bash ~/.macble/send-claude-log-teams.sh --dry-run
+
+# 실제로 한 번 보내 보기
+bash ~/.macble/send-claude-log-teams.sh
+```
+
+보내는 JSON 은 Teams Power Automate Workflows 호환 `{"type":"message","attachments":[{"contentType":"application/vnd.microsoft.card.adaptive","content":{...AdaptiveCard 1.2, TextBlock wrap:true...}}]}` 입니다. 본문은 Slack 용 이스케이프를 되돌려 원래 글자 그대로 담습니다. 옵션·환경변수(`MACBLE_TEAMS_WEBHOOK_URL`, `MACBLE_TEAMS_ENV`, `MACBLE_MAX_CHARS`, `MACBLE_CLAUDE_PROJECTS_DIR`, `MACBLE_STATE_DIR`, `MACBLE_NO_NOTIFY=1`, `MACBLE_TEST_CURL`)는 `bash ~/.macble/send-claude-log-teams.sh --help` 참고.
+
 ## 테스트 방법
 
 ```bash
@@ -166,6 +217,9 @@ bash mac/continue-claude.sh
 
 그다음 맥북 아무 창에서나 **⌃⌥E** → 슬랙 `#claude-remote`에 `[claude log] …` 메시지가 뜨는지,
 **⌃⌥Z** → Terminal 새 창에 Claude가 뜨는지 확인하면 됩니다.
+
+Teams 쪽은 `bash mac/send-claude-log-teams.sh --dry-run` 으로 카드 JSON 을 미리 보고,
+실제 전송은 `bash ~/.macble/send-claude-log-teams.sh` 로 한 번 확인하세요.
 
 ## 문제해결
 
@@ -213,15 +267,16 @@ brew services start skhd
 이 저장소의 `mac/` 스크립트는 Linux 작업 환경에서 작성했습니다. 확인한 것:
 
 - 모든 `.sh` 파일 `bash -n` 문법 검사 통과 (macOS 기본 `/bin/bash` 3.2 에서도 돌도록 `mapfile`·연관배열 같은 신문법은 쓰지 않음).
-- `bash mac/tests/run-tests.sh` **53개 항목 통과** — fixture JSONL 로 최신 파일 선택(subagents 제외), 마지막 텍스트 블록 추출(tool_use·thinking·sidechain 건너뜀), 4,000자 안팎 잘라내기, Slack mrkdwn 이스케이프, 응답 없는 세션, 깨진 줄, 토큰 없음/형식 오류 안내, 가짜 curl 성공(`ok:true`)/실패(`ok:false`), 가짜 osascript 로 `continue-claude.sh` 의 argv·stdin·작업 폴더 선택·인용 처리, `install-shortcuts.sh` 출력·권한 600.
-- 실제 Slack API 로는 **보내 보지 않았습니다**(봇 토큰으로 테스트하지 않음).
+- `bash mac/tests/run-tests.sh` **120개 항목 통과** — fixture JSONL 로 최신 파일 선택(subagents 제외), 마지막 텍스트 블록 추출(tool_use·thinking·sidechain 건너뜀), 4,000자 안팎 잘라내기, Slack mrkdwn 이스케이프, 응답 없는 세션, 깨진 줄, 토큰 없음/형식 오류 안내, 가짜 curl 성공(`ok:true`)/실패(`ok:false`), 가짜 osascript 로 `continue-claude.sh` 의 argv·stdin·작업 폴더 선택·인용 처리, `install-shortcuts.sh` 출력·권한 600. Teams 쪽은 `send-claude-log-teams.sh --dry-run` Adaptive Card 구조·이스케이프 되돌리기·`--max-chars`, URL 검증(`https://`·공백)과 `teams.env` 600 자동 보정, 가짜 curl 로 URL 이 argv 가 아닌 stdin(`url = …`) 으로만 전달됨·성공 `OK http=200`·HTTP 500/curl 실패 시 URL·호스트·`sig` 마스킹, `install-teams-log.sh` 의 비macOS 거부·파일 내려받기(가짜 curl)·권한 700/600·기존 `teams.env` 보존·로그 폴더 없음/다운로드 실패 처리.
+- 실제 Slack API·Teams 웹훅으로는 **보내 보지 않았습니다**(테스트는 가짜 curl, 실제 웹훅 URL 없음).
 
 **macOS 실기기 미검증 항목** (맥북에서 첫 실행 때 확인 필요):
 
-- Shortcuts 앱의 `Run Shell Script` + `Add Keyboard Shortcut`(⌃⌥E / ⌃⌥Z) 실제 동작
+- Shortcuts 앱의 `Run Shell Script` + `Add Keyboard Shortcut`(⌃⌥E / ⌃⌥Z, Teams 는 예: ⌃⌥T) 실제 동작
 - `osascript` → Terminal `do script`, macOS 자동화 권한 프롬프트
 - `shortcuts` CLI 는 서명·실행용으로만 쓰이며 이 구성에서는 호출하지 않음
 - `skhd` 설정 파일 실제 동작
+- Teams 웹훅 실제 전송(Power Automate Workflows 카드 렌더링)과 `curl | bash` 한 줄 설치 실기기 확인
 
 ## 앱 쪽 (구현됨)
 

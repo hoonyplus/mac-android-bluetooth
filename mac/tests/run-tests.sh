@@ -13,6 +13,8 @@ PY="$SCRIPT_DIR/claude_logs.py"
 SEND="$SCRIPT_DIR/send-claude-log.sh"
 CONT="$SCRIPT_DIR/continue-claude.sh"
 INSTALL="$SCRIPT_DIR/install-shortcuts.sh"
+SEND_TEAMS="$SCRIPT_DIR/send-claude-log-teams.sh"
+INSTALL_TEAMS="$SCRIPT_DIR/install-teams-log.sh"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/macble-mac-tests.XXXXXX")"
 cleanup() { rm -rf "$TMP"; }
@@ -139,7 +141,7 @@ PY
 # 1. bash -n 문법 검사
 # ---------------------------------------------------------------------------
 printf '\n[1] bash -n 문법 검사\n'
-for s in "$SEND" "$CONT" "$INSTALL" "$0"; do
+for s in "$SEND" "$CONT" "$INSTALL" "$SEND_TEAMS" "$INSTALL_TEAMS" "$0"; do
   if bash -n "$s" 2>"$TMP/syntax.err"; then ok "bash -n $(basename "$s")"; else ng "bash -n $(basename "$s")" "$(cat "$TMP/syntax.err")"; fi
 done
 if python3 -m py_compile "$PY" 2>"$TMP/pyc.err"; then ok "py_compile claude_logs.py"; else ng "py_compile claude_logs.py" "$(cat "$TMP/pyc.err")"; fi
@@ -304,6 +306,220 @@ assert_contains "Allow Running Scripts 안내" "$OUT_INST" "Allow Running Script
 if [ -f "$TMP/home/.macble/slack.env" ]; then ok "slack.env 파일 생성됨"; else ng "slack.env 파일 생성됨"; fi
 mode="$(python3 -c 'import os,sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$TMP/home/.macble/slack.env")"
 assert_eq "slack.env 권한 600" "$mode" "600"
+
+# ---------------------------------------------------------------------------
+# 13. send-claude-log-teams.sh --dry-run (Adaptive Card JSON)
+# ---------------------------------------------------------------------------
+printf '\n[13] send-claude-log-teams.sh --dry-run\n'
+DRY_T="$(unset MACBLE_TEAMS_WEBHOOK_URL; MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" MACBLE_NO_NOTIFY=1 bash "$SEND_TEAMS" --dry-run)"
+DRY_T_RC=$?
+if [ "$DRY_T_RC" -eq 0 ]; then ok "--dry-run 종료코드 0"; else ng "--dry-run 종료코드" "rc=$DRY_T_RC"; fi
+
+card_check="$(printf '%s' "$DRY_T" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+ok = (d.get("type") == "message"
+      and isinstance(d.get("attachments"), list) and len(d["attachments"]) == 1
+      and d["attachments"][0].get("contentType") == "application/vnd.microsoft.card.adaptive")
+c = d["attachments"][0].get("content", {})
+ok = ok and c.get("$schema") == "http://adaptivecards.io/schemas/adaptive-card.json"
+ok = ok and c.get("type") == "AdaptiveCard" and c.get("version") == "1.2"
+body = c.get("body") or []
+ok = ok and len(body) == 1 and body[0].get("type") == "TextBlock" and body[0].get("wrap") is True
+ok = ok and isinstance(body[0].get("text"), str)
+print("STRUCT_OK" if ok else "STRUCT_BAD")
+print(body[0].get("text", "") if body else "")
+')"
+assert_contains "Adaptive Card 구조 (message/attachment/AdaptiveCard 1.2/TextBlock wrap)" "$card_check" "STRUCT_OK"
+assert_contains "헤더 [claude log] + 프로젝트 이름" "$card_check" "[claude log] sample-app · "
+assert_contains "마지막 어시스턴트 텍스트 포함" "$card_check" "마지막 텍스트 블록입니다."
+assert_not_contains "sidechain 텍스트 제외" "$card_check" "사이드체인 텍스트는 무시"
+assert_not_contains "thinking 블록 제외" "$card_check" "생각 중"
+
+# --print 는 --dry-run 과 같다
+DRY_T_PRINT="$(MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" MACBLE_NO_NOTIFY=1 bash "$SEND_TEAMS" --print)"
+assert_eq "--print == --dry-run" "$DRY_T_PRINT" "$DRY_T"
+
+# Slack mrkdwn 이스케이프(&amp; 등)를 되돌려 원문 그대로 카드에 담는다
+DRY_T_ESC="$(MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" MACBLE_NO_NOTIFY=1 bash "$SEND_TEAMS" --dry-run --file "$PROJECTS/project-d/session-escape.jsonl")"
+ESC_TEXT="$(printf '%s' "$DRY_T_ESC" | python3 -c 'import json, sys; print(json.load(sys.stdin)["attachments"][0]["content"]["body"][0]["text"].split("\n", 1)[1])')"
+
+assert_eq "카드 텍스트는 원래 문자 그대로 (Slack 이스케이프 없음)" "$ESC_TEXT" '코드 <script>alert("x")</script> & <@U12345> 그리고 <!channel>'
+assert_not_contains "Slack 이스케이프(&lt;)가 남지 않음" "$DRY_T_ESC" "&lt;"
+
+# --max-chars 반영
+DRY_T_SMALL="$(MACBLE_NO_NOTIFY=1 bash "$SEND_TEAMS" --dry-run --file "$PROJECTS/project-c/session-long.jsonl" --max-chars 500)"
+t_small_len="$(printf '%s' "$DRY_T_SMALL" | python3 -c 'import json, sys; d=json.load(sys.stdin); print(len(d["attachments"][0]["content"]["body"][0]["text"]))')"
+if [ "$t_small_len" -le 650 ]; then ok "--max-chars 500 반영 (카드 본문 ${t_small_len}자)"; else ng "--max-chars 500" "${t_small_len}자"; fi
+assert_contains "긴 응답 뒤쪽 보존" "$DRY_T_SMALL" "끝부분표시"
+
+# ---------------------------------------------------------------------------
+# 14. Teams URL 검증 · teams.env 권한
+# ---------------------------------------------------------------------------
+printf '\n[14] Teams 웹훅 URL 검증과 teams.env\n'
+OUT_T_NOURL="$(env -u MACBLE_TEAMS_WEBHOOK_URL MACBLE_TEAMS_ENV="$TMP/no-such-teams.env" MACBLE_STATE_DIR="$TMP/state-teams" MACBLE_NO_NOTIFY=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" bash "$SEND_TEAMS" 2>&1)"
+RC_T_NOURL=$?
+if [ "$RC_T_NOURL" -ne 0 ]; then ok "URL 없으면 0 이 아닌 종료코드 ($RC_T_NOURL)"; else ng "URL 없으면 실패해야 함" "rc=$RC_T_NOURL"; fi
+assert_contains "URL 없음 안내" "$OUT_T_NOURL" "Teams 웹훅 URL 이 없습니다"
+
+OUT_T_HTTP="$(env MACBLE_TEAMS_WEBHOOK_URL="http://teams.example.test/hook" MACBLE_TEAMS_ENV="$TMP/no-such-teams.env" MACBLE_STATE_DIR="$TMP/state-teams" MACBLE_NO_NOTIFY=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" bash "$SEND_TEAMS" 2>&1)"
+RC_T_HTTP=$?
+if [ "$RC_T_HTTP" -ne 0 ]; then ok "http:// URL 거부 ($RC_T_HTTP)"; else ng "http:// URL 거부" "rc=$RC_T_HTTP"; fi
+assert_contains "https:// 안내" "$OUT_T_HTTP" "https:// 로 시작해야 합니다"
+
+OUT_T_WS="$(env MACBLE_TEAMS_WEBHOOK_URL="https://teams.example.test/a b" MACBLE_TEAMS_ENV="$TMP/no-such-teams.env" MACBLE_STATE_DIR="$TMP/state-teams" MACBLE_NO_NOTIFY=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" bash "$SEND_TEAMS" 2>&1)"
+RC_T_WS=$?
+if [ "$RC_T_WS" -ne 0 ]; then ok "공백 포함 URL 거부 ($RC_T_WS)"; else ng "공백 포함 URL 거부" "rc=$RC_T_WS"; fi
+assert_contains "공백 URL 안내" "$OUT_T_WS" "공백·따옴표·역슬래시"
+
+# env 파일 권한 자동 보정 (644 → 600) + dry-run 은 URL 없이도 됨
+T_ENV_FILE="$TMP/teams-perm.env"
+printf 'MACBLE_TEAMS_WEBHOOK_URL=https://teams.example.test/hook\n' > "$T_ENV_FILE"
+chmod 644 "$T_ENV_FILE"
+MACBLE_TEAMS_ENV="$T_ENV_FILE" MACBLE_NO_NOTIFY=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" bash "$SEND_TEAMS" --dry-run >/dev/null 2>&1
+mode_t="$(python3 -c 'import os,sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$T_ENV_FILE")"
+assert_eq "teams.env 권한 자동 600" "$mode_t" "600"
+
+# ---------------------------------------------------------------------------
+# 15. 가짜 Teams curl 로 성공/실패 처리 · URL 비노출
+# ---------------------------------------------------------------------------
+printf '\n[15] Teams 전송 (가짜 curl)\n'
+FAKE_T_CURL="$TMP/fake-teams-curl"
+cat > "$FAKE_T_CURL" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$@" > "$FAKE_TEAMS_ARGV"
+cat > "$FAKE_TEAMS_CONFIG"
+cp "$1" "$FAKE_TEAMS_CARD"
+if [ -n "${FAKE_TEAMS_FAIL:-}" ]; then
+  echo "curl: (6) Could not resolve host: teams.example.test" >&2
+  cat "$FAKE_TEAMS_CONFIG" >&2
+  exit "$FAKE_TEAMS_FAIL"
+fi
+printf '%s\n%s' "${FAKE_TEAMS_BODY:-}" "${FAKE_TEAMS_CODE:-200}"
+EOF
+chmod +x "$FAKE_T_CURL"
+
+FAKE_TEAMS_URL='https://teams.example.test/powerautomate/workflows/FAKE-WF/triggers/manual/paths/invoke?api-version=1&sig=TEST-SIG-DUMMY-0000123456789'
+T_TEAMS_ENV="$TMP/teams-ok.env"
+printf 'MACBLE_TEAMS_WEBHOOK_URL=%s\n' "$FAKE_TEAMS_URL" > "$T_TEAMS_ENV"
+chmod 600 "$T_TEAMS_ENV"
+STATE_T="$TMP/state-teams-ok"
+
+OUT_T_OK="$(env -u MACBLE_TEAMS_WEBHOOK_URL MACBLE_TEAMS_ENV="$T_TEAMS_ENV" MACBLE_TEST_CURL="$FAKE_T_CURL" FAKE_TEAMS_ARGV="$TMP/t-argv.txt" FAKE_TEAMS_CONFIG="$TMP/t-config.txt" FAKE_TEAMS_CARD="$TMP/t-card.json" FAKE_TEAMS_CODE=200 FAKE_TEAMS_BODY='' MACBLE_STATE_DIR="$STATE_T" MACBLE_NO_NOTIFY=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" bash "$SEND_TEAMS" 2>&1)"
+RC_T_OK=$?
+if [ "$RC_T_OK" -eq 0 ]; then ok "http 200 → 종료코드 0"; else ng "http 200 종료코드" "rc=$RC_T_OK out=$OUT_T_OK"; fi
+assert_contains "OK http=200 출력" "$OUT_T_OK" "OK http=200"
+assert_eq "보낸 카드 == --dry-run JSON" "$(cat "$TMP/t-card.json")" "$(printf '%s' "$DRY_T" | tr -d '\n')"
+assert_eq "URL 은 curl 설정(stdin)으로만 전달" "$(cat "$TMP/t-config.txt")" "url = \"$FAKE_TEAMS_URL\""
+case "$(cat "$TMP/t-argv.txt")" in
+  */card.json) ok "argv 는 카드 파일 경로 하나뿐 (URL 없음)" ;;
+  *) ng "argv 는 카드 파일 경로 하나뿐" "$(cat "$TMP/t-argv.txt")" ;;
+esac
+assert_not_contains "argv 에 호스트 없음" "$(cat "$TMP/t-argv.txt")" "teams.example.test"
+assert_not_contains "성공 출력에 URL 없음" "$OUT_T_OK" "TEST-SIG-DUMMY"
+assert_contains "상태 로그에 OK http=200" "$(cat "$STATE_T/send-claude-log-teams.log" 2>/dev/null || true)" "OK http=200"
+assert_not_contains "상태 로그에 URL 없음" "$(cat "$STATE_T/send-claude-log-teams.log" 2>/dev/null || true)" "TEST-SIG-DUMMY"
+assert_not_contains "상태 로그에 호스트 없음" "$(cat "$STATE_T/send-claude-log-teams.log" 2>/dev/null || true)" "teams.example.test"
+
+# HTTP 오류 (응답 본문에 호스트·sig 값이 섞여 와도 마스킹)
+OUT_T_500="$(env -u MACBLE_TEAMS_WEBHOOK_URL MACBLE_TEAMS_ENV="$T_TEAMS_ENV" MACBLE_TEST_CURL="$FAKE_T_CURL" FAKE_TEAMS_ARGV="$TMP/t-argv2.txt" FAKE_TEAMS_CONFIG="$TMP/t-config2.txt" FAKE_TEAMS_CARD="$TMP/t-card2.json" FAKE_TEAMS_CODE=500 FAKE_TEAMS_BODY='upstream error host=teams.example.test sig=TEST-SIG-DUMMY-0000123456789' MACBLE_STATE_DIR="$STATE_T" MACBLE_NO_NOTIFY=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" bash "$SEND_TEAMS" 2>&1)"
+RC_T_500=$?
+if [ "$RC_T_500" -ne 0 ]; then ok "http 500 → 실패 종료 ($RC_T_500)"; else ng "http 500 처리" "rc=$RC_T_500"; fi
+assert_contains "http 코드 표시" "$OUT_T_500" "Teams 전송 실패 http=500"
+assert_not_contains "오류 출력에 호스트 없음" "$OUT_T_500" "teams.example.test"
+assert_not_contains "오류 출력에 sig 없음" "$OUT_T_500" "TEST-SIG-DUMMY"
+assert_not_contains "오류 로그에 URL 없음" "$(cat "$STATE_T/send-claude-log-teams.log" 2>/dev/null || true)" "TEST-SIG-DUMMY"
+assert_contains "실패도 상태 로그에 남음" "$(cat "$STATE_T/send-claude-log-teams.log" 2>/dev/null || true)" "ERROR Teams 전송 실패 http=500"
+
+# curl 자체 실패 (stderr 에 URL 이 찍혀도 마스킹)
+OUT_T_CURLFAIL="$(env -u MACBLE_TEAMS_WEBHOOK_URL MACBLE_TEAMS_ENV="$T_TEAMS_ENV" MACBLE_TEST_CURL="$FAKE_T_CURL" FAKE_TEAMS_ARGV="$TMP/t-argv3.txt" FAKE_TEAMS_CONFIG="$TMP/t-config3.txt" FAKE_TEAMS_CARD="$TMP/t-card3.json" FAKE_TEAMS_FAIL=7 MACBLE_STATE_DIR="$STATE_T" MACBLE_NO_NOTIFY=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" bash "$SEND_TEAMS" 2>&1)"
+RC_T_CURLFAIL=$?
+if [ "$RC_T_CURLFAIL" -ne 0 ]; then ok "curl 실패 → 실패 종료 ($RC_T_CURLFAIL)"; else ng "curl 실패 처리" "rc=$RC_T_CURLFAIL"; fi
+assert_contains "curl 종료코드 안내" "$OUT_T_CURLFAIL" "Teams 요청 실패 (curl exit 7)"
+assert_not_contains "curl 실패 출력에 URL 없음" "$OUT_T_CURLFAIL" "TEST-SIG-DUMMY"
+assert_not_contains "curl 실패 출력에 호스트 없음" "$OUT_T_CURLFAIL" "teams.example.test"
+assert_contains "호스트 마스킹" "$OUT_T_CURLFAIL" "<webhook-host>"
+assert_not_contains "curl 실패 로그에 URL 없음" "$(cat "$STATE_T/send-claude-log-teams.log" 2>/dev/null || true)" "TEST-SIG-DUMMY"
+
+# ---------------------------------------------------------------------------
+# 16. install-teams-log.sh (가짜 curl 로 저장소 파일 복사)
+# ---------------------------------------------------------------------------
+printf '\n[16] install-teams-log.sh\n'
+OUT_T_NOMAC="$(env -u MACBLE_ALLOW_NON_MAC HOME="$TMP/home-teams-nomac" bash "$INSTALL_TEAMS" --no-open 2>&1)"
+RC_T_NOMAC=$?
+if [ "$RC_T_NOMAC" -ne 0 ]; then ok "비macOS 에서 거부 ($RC_T_NOMAC)"; else ng "비macOS 거부" "rc=$RC_T_NOMAC"; fi
+assert_contains "macOS 전용 안내" "$OUT_T_NOMAC" "macOS 전용"
+
+FAKEBIN_T="$TMP/fakebin-teams"
+mkdir -p "$FAKEBIN_T"
+cat > "$FAKEBIN_T/curl" <<'EOF'
+#!/bin/bash
+out=""
+url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+name="${url##*/}"
+src="${FAKE_SRC_DIR:?}/$name"
+if [ ! -f "$src" ]; then echo "fake-curl: not found ($url)" >&2; exit 22; fi
+printf '%s\n' "$url" >> "${FAKE_CURL_LOG:-/dev/null}"
+if [ -n "$out" ]; then cat "$src" > "$out"; else cat "$src"; fi
+EOF
+chmod +x "$FAKEBIN_T/curl"
+
+HOME_T="$TMP/home-teams"
+mkdir -p "$HOME_T"
+OUT_T_INST="$(env PATH="$FAKEBIN_T:$PATH" FAKE_SRC_DIR="$SCRIPT_DIR" FAKE_CURL_LOG="$TMP/t-curl.log" HOME="$HOME_T" MACBLE_ALLOW_NON_MAC=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" MACBLE_NO_NOTIFY=1 bash "$INSTALL_TEAMS" --no-open 2>&1)"
+RC_T_INST=$?
+if [ "$RC_T_INST" -eq 0 ]; then ok "설치 스크립트 종료코드 0"; else ng "설치 스크립트 종료코드" "rc=$RC_T_INST"; fi
+assert_contains "claude_logs.py 내려받음" "$OUT_T_INST" "claude_logs.py"
+assert_contains "send-claude-log-teams.sh 내려받음" "$OUT_T_INST" "send-claude-log-teams.sh (실행 권한 +x)"
+assert_contains "teams.env 템플릿 생성" "$OUT_T_INST" "템플릿 생성 (권한 600)"
+assert_contains "dry-run 점검 성공 안내" "$OUT_T_INST" "Adaptive Card JSON 생성 확인"
+assert_contains "Shortcuts 실행 한 줄" "$OUT_T_INST" '/bin/bash "$HOME/.macble/send-claude-log-teams.sh"'
+assert_contains "Allow Running Scripts 안내" "$OUT_T_INST" "Allow Running Scripts"
+assert_contains "pbpaste 저장 명령 안내" "$OUT_T_INST" "pbpaste"
+if [ -f "$HOME_T/.macble/claude_logs.py" ] && [ -f "$HOME_T/.macble/send-claude-log-teams.sh" ]; then ok "~/.macble 에 두 파일 존재"; else ng "~/.macble 파일 존재"; fi
+if [ -x "$HOME_T/.macble/send-claude-log-teams.sh" ]; then ok "send-claude-log-teams.sh 실행 권한"; else ng "send-claude-log-teams.sh 실행 권한"; fi
+if cmp -s "$HOME_T/.macble/claude_logs.py" "$SCRIPT_DIR/claude_logs.py" && cmp -s "$HOME_T/.macble/send-claude-log-teams.sh" "$SCRIPT_DIR/send-claude-log-teams.sh"; then ok "내려받은 파일 == 저장소 원본"; else ng "내려받은 파일 내용"; fi
+mode_dir="$(python3 -c 'import os,sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$HOME_T/.macble")"
+assert_eq "~/.macble 권한 700" "$mode_dir" "700"
+mode_tenv="$(python3 -c 'import os,sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$HOME_T/.macble/teams.env")"
+assert_eq "teams.env 권한 600" "$mode_tenv" "600"
+assert_contains "teams.env 템플릿 내용" "$(cat "$HOME_T/.macble/teams.env")" "MACBLE_TEAMS_WEBHOOK_URL="
+assert_contains "raw URL 2개 요청" "$(cat "$TMP/t-curl.log")" "claude_logs.py"
+assert_contains "raw URL base" "$(cat "$TMP/t-curl.log")" "https://raw.githubusercontent.com/hoonyplus/mac-android-bluetooth/main/mac/send-claude-log-teams.sh"
+
+# 이미 있는 teams.env 는 덮어쓰지 않고 권한만 600 으로
+HOME_T2="$TMP/home-teams2"
+mkdir -p "$HOME_T2/.macble"
+printf 'MACBLE_TEAMS_WEBHOOK_URL=https://keep.example.test/hook\n# 내 설정\n' > "$HOME_T2/.macble/teams.env"
+chmod 644 "$HOME_T2/.macble/teams.env"
+OUT_T_INST2="$(env PATH="$FAKEBIN_T:$PATH" FAKE_SRC_DIR="$SCRIPT_DIR" FAKE_CURL_LOG="$TMP/t-curl2.log" HOME="$HOME_T2" MACBLE_ALLOW_NON_MAC=1 MACBLE_CLAUDE_PROJECTS_DIR="$PROJECTS" MACBLE_NO_NOTIFY=1 bash "$INSTALL_TEAMS" --no-open 2>&1)"
+assert_contains "기존 teams.env 유지 안내" "$OUT_T_INST2" "내용은 덮어쓰지 않음"
+assert_contains "기존 teams.env 내용 보존" "$(cat "$HOME_T2/.macble/teams.env")" "https://keep.example.test/hook"
+mode_tenv2="$(python3 -c 'import os,sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$HOME_T2/.macble/teams.env")"
+assert_eq "기존 teams.env 권한 600 보정" "$mode_tenv2" "600"
+
+# Claude 로그 폴더가 없어도 설치는 계속
+HOME_T3="$TMP/home-teams3"
+mkdir -p "$HOME_T3"
+OUT_T_INST3="$(env PATH="$FAKEBIN_T:$PATH" FAKE_SRC_DIR="$SCRIPT_DIR" FAKE_CURL_LOG="$TMP/t-curl3.log" HOME="$HOME_T3" MACBLE_ALLOW_NON_MAC=1 MACBLE_CLAUDE_PROJECTS_DIR="$TMP/no-such-projects" MACBLE_NO_NOTIFY=1 bash "$INSTALL_TEAMS" --no-open 2>&1)"
+RC_T_INST3=$?
+if [ "$RC_T_INST3" -eq 0 ]; then ok "로그 폴더 없어도 설치 계속 (종료코드 0)"; else ng "로그 폴더 없음 설치 계속" "rc=$RC_T_INST3"; fi
+assert_contains "로그 폴더 없음 안내" "$OUT_T_INST3" "Claude Code 로그 폴더가 아직 없습니다"
+
+# 다운로드 실패는 실패로 끝난다
+HOME_T4="$TMP/home-teams4"
+mkdir -p "$HOME_T4"
+OUT_T_INST4="$(env PATH="$FAKEBIN_T:$PATH" FAKE_SRC_DIR="$TMP/no-such-src" FAKE_CURL_LOG="$TMP/t-curl4.log" HOME="$HOME_T4" MACBLE_ALLOW_NON_MAC=1 MACBLE_NO_NOTIFY=1 bash "$INSTALL_TEAMS" --no-open 2>&1)"
+RC_T_INST4=$?
+if [ "$RC_T_INST4" -ne 0 ]; then ok "다운로드 실패 → 실패 종료 ($RC_T_INST4)"; else ng "다운로드 실패 처리" "rc=$RC_T_INST4"; fi
+assert_contains "다운로드 실패 안내" "$OUT_T_INST4" "내려받지 못했습니다"
 
 # ---------------------------------------------------------------------------
 # 결과
