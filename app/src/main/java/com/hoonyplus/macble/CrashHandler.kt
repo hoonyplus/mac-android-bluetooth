@@ -283,11 +283,27 @@ object CrashHandler {
         }
     }
 
-    private fun readPersistedLog(context: Context): List<String> = try {
-        val f = File(context.filesDir, "macble-log.txt")
-        if (f.isFile) f.readLines(Charsets.UTF_8).takeLast(LogStore.MAX_ENTRIES) else emptyList()
-    } catch (_: Throwable) {
-        emptyList()
+    /** v0.3.3: 날짜별 파일(`logs/YYYY-MM-DD.log`, 최신 우선)에서 최근 300줄을 읽는다. 없으면 구형 단일 파일 폴백. */
+    private fun readPersistedLog(context: Context): List<String> {
+        return try {
+            val logsDir = File(context.filesDir, "logs")
+            val dayFiles = logsDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".log") }
+                ?.sortedByDescending { it.name }
+                ?: emptyList()
+            if (dayFiles.isNotEmpty()) {
+                val lines = ArrayList<String>()
+                for (f in dayFiles) {
+                    if (lines.size >= LogStore.MAX_ENTRIES) break
+                    lines.addAll(0, f.readLines(Charsets.UTF_8))
+                }
+                return lines.takeLast(LogStore.MAX_ENTRIES)
+            }
+            val legacy = File(context.filesDir, "macble-log.txt")
+            if (legacy.isFile) legacy.readLines(Charsets.UTF_8).takeLast(LogStore.MAX_ENTRIES) else emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     fun collectContext(context: Context): CrashContext {

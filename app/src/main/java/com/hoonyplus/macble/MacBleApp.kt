@@ -2,7 +2,6 @@ package com.hoonyplus.macble
 
 import android.app.Application
 import android.content.Context
-import java.io.File
 
 class MacBleApp : Application() {
     lateinit var container: AppContainer
@@ -26,8 +25,11 @@ class AppContainer(context: Context) {
     /** v0.3.0: 맥북 잠금해제 암호 — Android Keystore AES-GCM 암호화 저장(원문은 로그·Slack 미전송). */
     val unlock = UnlockSecretStore(context)
 
-    /** 화면 로그(최근 300줄). `filesDir/macble-log.txt` 에 비동기로 저장하고 앱 시작 시 복원한다. */
-    val logs = LogStore(LogFilePersistence(File(appContext.filesDir, "macble-log.txt")))
+    /**
+     * 화면 로그. v0.3.3: 날짜별 파일(`filesDir/logs/YYYY-MM-DD.log`, 최근 30일 보관, 하루 최대 2,000줄)에
+     * 비동기로 저장하고 앱 시작 시 오늘 로그를 복원한다. 예전 `filesDir/macble-log.txt` 는 자동 마이그레이션.
+     */
+    val logs = LogStore(LogFilePersistence(appContext.filesDir))
     val hid = HidKeyboardManager(context, logs, { prefs.loadBluetoothName() }, prefs)
     /** BLE HID over GATT 모드 (v0.2.5). Classic BT 를 우회한다. */
     val ble = BleHidKeyboardManager(context, logs, { prefs.loadBluetoothName() }, prefs)

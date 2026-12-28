@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -160,6 +159,8 @@ class MainActivity : ComponentActivity() {
         val bleState by container.ble.state.collectAsState()
         val slackState by container.slack.state.collectAsState()
         val logs by container.logs.logs.collectAsState()
+        val pastDates by container.logs.pastDates.collectAsState()
+        val logViewerState = remember { LogViewerState() }
         val bondedDevices by container.hid.bondedDevices.collectAsState()
         val adapterNameMessage by container.hid.adapterNameMessage.collectAsState()
 
@@ -238,7 +239,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.3.2",
+                        "MacBLE v0.3.3",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -848,31 +849,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // ── 로그 ────────────────────────────────────────────────
+            // ── 로그 (v0.3.3: 날짜·시간대별 접힘 아코디언) ─────────────
             item {
-                Text(
-                    "로그 (${logs.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)
+                LogViewerSection(
+                    store = container.logs,
+                    logs = logs,
+                    pastDates = pastDates,
+                    state = logViewerState
                 )
-            }
-            if (logs.isEmpty()) {
-                item {
-                    Text("아직 기록이 없습니다.", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            items(logs, key = { it.id }) { entry ->
-                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                    Text("[${entry.time}] ", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                    Text(
-                        "${entry.source}: ",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = sourceColor(entry.source)
-                    )
-                    Text(entry.text, style = MaterialTheme.typography.bodySmall)
-                }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
@@ -893,14 +877,6 @@ class MainActivity : ComponentActivity() {
         SlackSocketManager.SlackState.CONNECTED -> "연결됨"
         SlackSocketManager.SlackState.RECONNECTING -> "재연결 중..."
         SlackSocketManager.SlackState.ERROR -> "오류"
-    }
-
-    private fun sourceColor(source: String): Color = when (source) {
-        "HID" -> Color(0xFF1E64C8)
-        "BLE" -> Color(0xFF00796B)
-        "Slack" -> Color(0xFF1B8A3A)
-        "수동" -> Color(0xFF7B3FA0)
-        else -> Color.Gray
     }
 
     // ── 권한 ────────────────────────────────────────────────────────

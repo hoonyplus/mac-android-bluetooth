@@ -1,10 +1,11 @@
-# mac-android-bluetooth (MacBLE) v0.3.2
+# mac-android-bluetooth (MacBLE) v0.3.3
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **블루투스 HID 키보드**로 만들어
 맥북·아이폰에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
 - 💻 **맥북 쪽 단축키 스크립트** — ⌃⌥E 클로드 로그→슬랙 전송, ⌃⌥T Teams 웹훅 전송, ⌃⌥Z `claude --continue` 재개: [mac/README.md](mac/README.md)
 - **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
+- **v0.3.3 — 날짜·시간대별 접힘형 로그 뷰어 · 날짜별 파일 저장**: 300줄 평면 로그 목록을 **접힘형 계층 아코디언**으로 바꿨습니다. **오늘 로그**는 기본 접힘이고 펼치면 **시간대별(`22시 (N건)`, `21시 (N건)`, … 최신 시간대 우선)** 아코디언(로그가 없는 시간대는 숨김)만 보이다가 클릭한 시간대만 펼쳐집니다. **과거 로그 조회**도 기본 접힘이고 펼치면 **월별(`2026-12`) → 날짜별(`2026-12-27`, … 최신 우선) → 시간대별** 아코디언입니다. 저장은 **날짜별 파일(`logs/YYYY-MM-DD.log`)** 로 나눠 최근 **30일**만 보관(초과 자동 삭제), 하루 최대 **2,000줄** 안전 캡, 기존 `macble-log.txt` 는 자동 마이그레이션됩니다. `복사` / `오늘 지우기` / `이 날 지우기` / `전체 지우기` 버튼 포함. 아래 "v0.3.3 변경 사항" 참고.
 - **v0.3.2 — GATT GAP 서비스(`0x1800`) + Appearance(`0x2A01` = `0x03C1` Keyboard) 노출 시도**: 맥북 Bluetooth 설정에서 S7 이 `기기 유형: 휴대전화`로 보이는 문제를 줄이기 위해, BLE GATT 서버에 표준 **GAP Service(`0x1800`)** 와 **Appearance(`0x2A01`, little-endian `C1 03` = Keyboard)**, **Device Name(`0x2A00`, `"MacBLE Keyboard"`)** 를 추가했습니다. Android 11 스택이 `0x1800` 을 거부·무시해도 **BLE HID(`0x1812`) 등록·광고·기존 동작은 그대로**이며, 앱 로그에 GAP 등록 결과가 남습니다. 키 입력 명령(`!log`·`!teams`·`!cont`·`!wake`·`!unlock`)·암호화 저장·Slack 필터는 변경 없습니다. 아래 "v0.3.2 변경 사항" 참고.
 - **v0.3.1 — `!teams`(⌃⌥T) 추가**: Slack 에서 **`!teams`**(앞뒤 공백 허용·대소문자 무시)를 보내면 **⌃⌥T (`CTRL+ALT+T`)** 단축키를 보내 맥북의 Teams 웹훅 로그 전송 스크립트(`mac/send-claude-log-teams.sh`)를 실행합니다. `!log`(⌃⌥E)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock` 은 그대로입니다. 아래 "v0.3.1 변경 사항" 참고.
 - **v0.3.0 — `!unlock`(기기 암호화 저장 맥북 잠금해제) · 앱 UI 암호 설정**: 메인 화면 **"맥북 잠금해제 암호"** 섹션에서 맥북 잠금해제 암호를 입력해 **Android Keystore(AES-256/GCM)로 기기에만 암호화 저장**하고, Slack 에서 **`!unlock`**(앞뒤 공백 허용·대소문자 무시)을 보내면 **Left Shift → 1500ms 대기 → ASCII 직접 매핑으로 암호 → Enter** 순서로 잠금을 풉니다. `!log`(⌃⌥E)·`!wake`(Left Shift 단독)는 v0.2.9 그대로입니다. 아래 "v0.3.0 변경 사항" 참고.
@@ -16,6 +17,25 @@
   - `BLE HID` = **HID over GATT (HoG)** — `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` 로 HID Service(`0x1812`)를 광고해 Classic Bluetooth 를 완전히 우회합니다. macOS·iOS 호환을 노립니다.
   - `Classic HID` = 기존 `BluetoothHidDevice`(Classic BT) 방식.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
+
+## v0.3.3 변경 사항 — 날짜·시간대별 접힘형 로그 뷰어 · 날짜별 파일 저장
+
+배경: 매5 메인 화면 로그가 300줄짜리 평면 목록이라 화면이 로그로 길어지고, 지난 날 로그를 날짜·시간대로 골라 볼 수 없었습니다. v0.3.3 은 로그를 **접힘형 계층 아코디언**(오늘 로그 → 시간대 → 로그, 과거 로그 조회 → 월 → 날짜 → 시간대)으로 바꾸고, 저장도 **날짜별 파일**(`logs/YYYY-MM-DD.log`)로 나눴습니다.
+
+- **오늘 로그 (`오늘 로그 (N건)`)** — 기본 **모두 접힘**. 펼치면 **시간대별**(`22시 (N건)`, `21시 (N건)`, … 최신 시간대 우선) 아코디언만 보이고, 클릭한 시간대의 로그만 펼쳐집니다. 로그가 없는 시간대는 표시하지 않습니다. `복사`(오늘 로그 전체를 클립보드로) / `오늘 지우기`.
+- **과거 로그 조회 (`과거 로그 조회 (N일)`)** — 기본 접힘. 펼치면 **월별(`2026-12`) → 날짜별(`2026-12-27`, `2026-12-26`, … 최신 우선) → 시간대별(`21시 (N건)`, … 최신 우선)** 아코디언. 날짜 로그는 펼칠 때 파일에서 읽습니다(메모리에는 오늘 로그만 둠). 날짜별 `복사` / `이 날 지우기`, 과거 전체 `전체 지우기`.
+- **날짜별 파일 저장 (`LogFilePersistence`, `LogStore`)** — `filesDir/logs/YYYY-MM-DD.log`(UTF-8) 하루 한 파일.
+  - 새 로그 라인은 `[YYYY-MM-DD HH:mm:ss] source: text` 형식.
+  - 최근 **30일**만 보관하고 30일이 지난 날짜 파일은 자동으로 지웁니다(오늘 포함 30일 — 오늘-29일 파일까지 보관, 오늘-30일부터 삭제).
+  - 하루 최대 **2,000줄** 안전 캡 — 넘으면 오래된 줄부터 버립니다.
+  - 자정이 지나 새 로그가 들어오면 오늘 목록은 새 날짜로 넘어가고 어제 로그는 `과거 로그 조회`의 어제 날짜로 옮겨집니다.
+  - **구형 단일 파일 마이그레이션**: 기존 `filesDir/macble-log.txt`(`[HH:mm:ss] source: text`)는 첫 접근 때 오늘 날짜 파일로 옮기고(날짜 없는 라인은 오늘 날짜로 복원, 날짜가 있는 라인은 그 날짜 유지) 구형 파일을 지웁니다. `LogStore.parseLine`·`CrashReport` 는 두 형식을 모두 읽습니다.
+  - 크래시 리포트(`CrashHandler`)는 날짜별 파일에서 최근 300줄을 읽습니다(구형 파일 폴백 유지).
+- **그대로인 것**: `!log`(⌃⌥E)·`!teams`(⌃⌥T)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock`, 한/영 자동 전환, `AndroidKeyStore` 암호화 저장, `allowBackup="false"`, HID/BLE 동작, 고정 서명키·고정 링크.
+- **단위 테스트**: `LogDatedStoreTest`(신규) 22건 — 날짜/월/시간대 그룹핑·빈 시간대 숨김, 날짜 라인 포맷/파싱 왕복, 구형 라인 마이그레이션(오늘 날짜 복원·날짜 라인 유지·기존 오늘 파일과 병합), 자정 롤오버, 일당 2,000줄 캡, 30일 보관 정리, 오늘/날짜/전체 지우기, 날짜별 줄 수·과거 읽기, 크래시 스냅샷 300줄 — 기존 포함 **총 104건 통과**.
+- **버전**: versionName `0.3.3` / versionCode `15`, 헤더 `MacBLE v0.3.3`.
+
+**S7 설치·확인 순서 (v0.3.3)**: 기존 앱 **덮어쓰기 설치**(같은 고정 서명 — 토큰·설정 유지) → 헤더 `MacBLE v0.3.3` 확인 → **오늘 로그**는 접힌 상태(시간대별 헤더만) → `22시 (N건)` 클릭하면 그 시간대 로그만 펼쳐지는지 확인 → `과거 로그 조회` 펼침 → `2026-12` → `2026-12-27` → `21시` 순으로 클릭해 과거 로그가 보이는지 확인 → `복사` / `오늘 지우기` / `이 날 지우기` / `전체 지우기` 동작 확인.
 
 ## v0.3.2 변경 사항 — GATT GAP 서비스(`0x1800`) + Appearance(`0x2A01` = `0x03C1` Keyboard)
 
@@ -250,10 +270,10 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.3.2 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.2/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.2/macble-v0.3.2-debug.apk>)
-  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.3.2 파일이 내려옵니다.
-  - 이전 릴리스 v0.3.1: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.3.1>
+- **v0.3.3 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.3/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.3/macble-v0.3.3-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.3.3 파일이 내려옵니다.
+  - 이전 릴리스 v0.3.2: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.3.2>
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -448,8 +468,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.3.2
-git push origin v0.3.2
+git tag v0.3.3
+git push origin v0.3.3
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -462,13 +482,15 @@ git push origin v0.3.2
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.3.2` / versionCode `14`
+- versionName `0.3.3` / versionCode `15`
 
 ## 폴더 구조
 
 ```
 app/src/main/java/com/hoonyplus/macble/
-  MainActivity.kt          화면(Compose): HID 모드 전환(BLE/Classic), 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 맥북 잠금해제 암호(v0.3.0), 수동 테스트, Slack 설정, 로그
+  MainActivity.kt          화면(Compose): HID 모드 전환(BLE/Classic), 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 맥북 잠금해제 암호(v0.3.0), 수동 테스트, Slack 설정, 로그(v0.3.3 접힘형 뷰어)
+  LogViewer.kt             (v0.3.3) 접힘형 계층 로그 뷰어(Compose) — 오늘 로그 → 시간대, 과거 로그 조회 → 월 → 날짜 → 시간대, 복사/지우기
+  LogGrouping.kt           (v0.3.3) 시간대·날짜·월 그룹핑 순수 로직(최신 우선, 빈 시간대 숨김)
   MacBleApp.kt             Application + AppContainer (HID/BLE/Slack/설정/로그 공유, Slack 수신을 활성 모드로 라우팅)
   BleHidKeyboardManager.kt (v0.2.5, v0.3.2) BLE HID over GATT: GATT 서버(HID 0x1812·Battery 0x180F·Device Info 0x180A + GAP 0x1800/Appearance 0x2A01/Device Name 0x2A00 시도)·BLE 광고·CCCD 구독·알림 전송·진단 로그·BleHidDescriptor 상수
   HidKeyboardManager.kt    Classic BluetoothHidDevice 등록·연결(connect/disconnect/자동 재연결)·진단 로그·블루투스 이름
@@ -482,12 +504,13 @@ app/src/main/java/com/hoonyplus/macble/
   MacBleService.kt         Foreground Service (connectedDevice)
   AppPrefs.kt              설정 저장 (SharedPreferences `macble_prefs`: Slack 설정, 화면 켜짐 유지, 블루투스 이름, HID 모드 `hid_mode` — 기본 ble, `auto_input_switch` — 기본 true, `last_input_source`)
   InputSourcePlan.kt       (v0.2.7) 한/영 입력 소스 자동 전환 순수 로직 — 구간 나누기(InputSourceSegmenter)·전환 계획·InputSourceStore
-  LogStore.kt              화면 로그 (최근 300줄) + 파일 영속화(재시작 시 복원)
-  LogFilePersistence.kt    최근 로그 300줄을 filesDir/macble-log.txt 에 비동기·저빈도 저장
+  LogStore.kt              (v0.3.3) 화면 로그 — 날짜별 모드(오늘 로그 메모리 + 과거 날짜 지연 로드 + 자정 롤오버 + 복사/지우기) / 구형 단일 파일 모드 호환(최근 300줄)
+  LogFilePersistence.kt    (v0.3.3) 날짜별 파일 `logs/YYYY-MM-DD.log`(최근 30일 보관, 일당 2,000줄 캡) 비동기 저장 · 구형 `macble-log.txt` 마이그레이션
   CrashReport.kt           크래시 리포트 텍스트 생성·파싱·비밀값 가림 (JVM 단위 테스트 대상)
   CrashHandler.kt          전역 크래시 핸들러 + 크래시 파일 저장/조회/삭제 (Download/MediaStore/내부 저장소)
 app/src/test/java/com/hoonyplus/macble/HidKeyMapTest.kt  키 매핑 단위 테스트
 app/src/test/java/com/hoonyplus/macble/CrashReportTest.kt  크래시 리포트·로그 영속화 단위 테스트
+app/src/test/java/com/hoonyplus/macble/LogDatedStoreTest.kt  (v0.3.3) 날짜/월/시간대 그룹핑·빈 시간대 숨김·날짜 라인 파싱·자정 롤오버·30일 보관 정리·구형 마이그레이션·지우기 단위 테스트
 app/src/test/java/com/hoonyplus/macble/BleHidDescriptorTest.kt  (v0.2.5, v0.3.2) HoG 상수·Report Reference·광고 패킷 크기·GAP 0x1800/Appearance 0x2A01/Device Name 0x2A00 read 응답 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackEchoGuardTest.kt  (v0.2.6) 에코 방지(6초 창) 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackMessageFilterTest.kt  (v0.2.6) 봇 메시지 판정 단위 테스트
