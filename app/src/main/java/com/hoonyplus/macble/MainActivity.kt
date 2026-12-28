@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
             item {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(
-                        "MacBLE v0.3.1",
+                        "MacBLE v0.3.2",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )

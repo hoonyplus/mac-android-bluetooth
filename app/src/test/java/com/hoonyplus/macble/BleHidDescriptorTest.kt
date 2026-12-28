@@ -3,6 +3,8 @@ package com.hoonyplus.macble
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
@@ -96,6 +98,73 @@ class BleHidDescriptorTest {
     fun appearanceIsKeyboard0x03C1LittleEndian() {
         assertEquals(0x03C1, BleHidDescriptor.APPEARANCE_KEYBOARD)
         assertArrayEquals(byteArrayOf(0xC1.toByte(), 0x03), BleHidDescriptor.APPEARANCE_BYTES)
+    }
+
+    // ── v0.3.2: GATT GAP Service (0x1800) + Appearance (0x2A01) / Device Name (0x2A00) ──
+
+    @Test
+    fun gapServiceAndCharacteristicUuidsAreBluetoothBaseUuids() {
+        assertEquals(0x1800, BleHidDescriptor.SERVICE_GAP)
+        assertEquals(0x2A00, BleHidDescriptor.CHAR_DEVICE_NAME)
+        assertEquals(0x2A01, BleHidDescriptor.CHAR_APPEARANCE)
+        assertEquals(UUID.fromString("00001800-0000-1000-8000-00805f9b34fb"), BleHidDescriptor.SERVICE_GAP_UUID)
+        assertEquals(UUID.fromString("00002a00-0000-1000-8000-00805f9b34fb"), BleHidDescriptor.CHAR_DEVICE_NAME_UUID)
+        assertEquals(UUID.fromString("00002a01-0000-1000-8000-00805f9b34fb"), BleHidDescriptor.CHAR_APPEARANCE_UUID)
+        assertEquals(0x1800, BleHidDescriptor.shortUuid(BleHidDescriptor.SERVICE_GAP_UUID))
+        assertEquals(0x2A00, BleHidDescriptor.shortUuid(BleHidDescriptor.CHAR_DEVICE_NAME_UUID))
+        assertEquals(0x2A01, BleHidDescriptor.shortUuid(BleHidDescriptor.CHAR_APPEARANCE_UUID))
+        // 기존 HoG 서비스 UUID 와 겹치지 않는다
+        assertTrue(BleHidDescriptor.SERVICE_GAP_UUID != BleHidDescriptor.SERVICE_HID_UUID)
+        assertTrue(BleHidDescriptor.CHAR_APPEARANCE_UUID != BleHidDescriptor.CHAR_DEVICE_NAME_UUID)
+    }
+
+    @Test
+    fun gapAppearanceReadReturnsKeyboard0x03C1LittleEndian() {
+        // 0x2A01 READ 응답 = [0xC1, 0x03] (0x03C1 = Keyboard, little-endian)
+        val appearance = BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_APPEARANCE)
+        assertNotNull(appearance)
+        assertArrayEquals(byteArrayOf(0xC1.toByte(), 0x03), appearance)
+        assertEquals(2, appearance!!.size)
+        assertEquals(0x03C1, (appearance[0].toInt() and 0xFF) or ((appearance[1].toInt() and 0xFF) shl 8))
+        // 복사본을 돌려주므로 상수 APPEARANCE_BYTES 는 변하지 않는다
+        appearance[0] = 0x00
+        assertArrayEquals(byteArrayOf(0xC1.toByte(), 0x03), BleHidDescriptor.APPEARANCE_BYTES)
+    }
+
+    @Test
+    fun gapDeviceNameReadReturnsUtf8MacBleKeyboard() {
+        val name = BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_DEVICE_NAME)
+        assertNotNull(name)
+        assertEquals("MacBLE Keyboard", String(name!!, Charsets.UTF_8))
+        assertEquals(15, name.size)
+        assertArrayEquals(BleHidDescriptor.gapDeviceNameBytes("MacBLE Keyboard"), name)
+        // 사용자 지정 이름도 UTF-8 그대로
+        val custom = BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_DEVICE_NAME, "S7 Keyboard")
+        assertEquals("S7 Keyboard", String(custom!!, Charsets.UTF_8))
+        assertEquals(11, custom.size)
+    }
+
+    @Test
+    fun gapReadHelperReturnsNullForNonGapCharacteristics() {
+        assertNull(BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_REPORT_MAP))
+        assertNull(BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_BATTERY_LEVEL))
+        assertNull(BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_HID_INFORMATION))
+        assertNull(BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.SERVICE_GAP))
+    }
+
+    @Test
+    fun gapRegistrationOutcomeKeepsHidWhenGapRejectedOrSilent() {
+        val added = BleHidDescriptor.GapRegistration.ADDED
+        val rejected = BleHidDescriptor.GapRegistration.REJECTED
+        val failed = BleHidDescriptor.GapRegistration.FAILED
+        val noCallback = BleHidDescriptor.GapRegistration.NO_CALLBACK
+        assertEquals(added, BleHidDescriptor.classifyGapRegistration(true, 0))        // addService=true, GATT_SUCCESS
+        assertEquals(rejected, BleHidDescriptor.classifyGapRegistration(false, null))  // addService()=false → 즉시 GAP 없이 진행
+        assertEquals(rejected, BleHidDescriptor.classifyGapRegistration(false, 0))
+        assertEquals(noCallback, BleHidDescriptor.classifyGapRegistration(true, null)) // 콜백 없음 → 타임아웃 후 진행
+        assertEquals(failed, BleHidDescriptor.classifyGapRegistration(true, 133))      // onServiceAdded 실패 → 재시도 없이 진행
+        assertTrue(BleHidKeyboardManager.GAP_ADD_TIMEOUT_MS > 0)
+        assertEquals(1000L, BleHidKeyboardManager.GAP_ADD_TIMEOUT_MS)
     }
 
     @Test

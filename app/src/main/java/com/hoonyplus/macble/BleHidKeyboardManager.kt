@@ -57,9 +57,13 @@ object BleHidDescriptor {
     const val MODEL_NUMBER = "MacBLE Keyboard"
 
     // ── 16-bit Bluetooth SIG UUID ────────────────────────────────
+    const val SERVICE_GAP = 0x1800
     const val SERVICE_HID = 0x1812
     const val SERVICE_BATTERY = 0x180F
     const val SERVICE_DEVICE_INFO = 0x180A
+
+    const val CHAR_DEVICE_NAME = 0x2A00
+    const val CHAR_APPEARANCE = 0x2A01
 
     const val CHAR_HID_INFORMATION = 0x2A4A
     const val CHAR_REPORT_MAP = 0x2A4B
@@ -93,9 +97,13 @@ object BleHidDescriptor {
     }
 
     // ── 서비스 UUID (128-bit) ────────────────────────────────────
+    val SERVICE_GAP_UUID: UUID = uuid16(SERVICE_GAP)
     val SERVICE_HID_UUID: UUID = uuid16(SERVICE_HID)
     val SERVICE_BATTERY_UUID: UUID = uuid16(SERVICE_BATTERY)
     val SERVICE_DEVICE_INFO_UUID: UUID = uuid16(SERVICE_DEVICE_INFO)
+
+    val CHAR_DEVICE_NAME_UUID: UUID = uuid16(CHAR_DEVICE_NAME)
+    val CHAR_APPEARANCE_UUID: UUID = uuid16(CHAR_APPEARANCE)
 
     val CHAR_HID_INFORMATION_UUID: UUID = uuid16(CHAR_HID_INFORMATION)
     val CHAR_REPORT_MAP_UUID: UUID = uuid16(CHAR_REPORT_MAP)
@@ -136,7 +144,7 @@ object BleHidDescriptor {
     const val HID_CONTROL_SUSPEND = 0
     const val HID_CONTROL_EXIT_SUSPEND = 1
 
-    /** GAP Appearance: Keyboard (0x03C1). 광고에는 공개 API 로 넣을 수 없어(AdvertiseData.Builder 에 Appearance 없음) 로그·상수로만 둔다. */
+    /** GAP Appearance: Keyboard (0x03C1). 광고에는 공개 API 로 넣을 수 없어(AdvertiseData.Builder 에 Appearance 없음) v0.3.2 부터 GATT GAP 서비스(0x1800)의 Appearance characteristic(0x2A01)로 노출을 시도한다. */
     const val APPEARANCE_KEYBOARD = 0x03C1
 
     /** Appearance 16-bit little-endian: [0xC1, 0x03]. */
@@ -144,6 +152,35 @@ object BleHidDescriptor {
         (APPEARANCE_KEYBOARD and 0xFF).toByte(),
         ((APPEARANCE_KEYBOARD shr 8) and 0xFF).toByte()
     )
+
+    /** Device Name(0x2A00) 값 UTF-8 바이트. */
+    fun gapDeviceNameBytes(deviceName: String = DEVICE_NAME): ByteArray = deviceName.toByteArray(Charsets.UTF_8)
+
+    /**
+     * v0.3.2: GATT GAP Service(0x1800) characteristic read 응답 값(순수 함수, 단위 테스트 대상).
+     * - Appearance(0x2A01): [0xC1, 0x03] (0x03C1 Keyboard, little-endian)
+     * - Device Name(0x2A00): UTF-8 이름(기본 "MacBLE Keyboard")
+     * GAP characteristic 이 아니면 null.
+     */
+    fun gapCharacteristicValue(uuid16: Int, deviceName: String = DEVICE_NAME): ByteArray? = when (uuid16) {
+        CHAR_APPEARANCE -> APPEARANCE_BYTES.copyOf()
+        CHAR_DEVICE_NAME -> gapDeviceNameBytes(deviceName)
+        else -> null
+    }
+
+    /** GAP 서비스(0x1800) 등록 시도 결과 분류 — Android 11 스택이 GAP 을 거부·무시해도 HID(0x1812)는 계속 진행한다. */
+    enum class GapRegistration { ADDED, REJECTED, FAILED, NO_CALLBACK }
+
+    /**
+     * [accepted]=addService 반환값, [status]=onServiceAdded 의 status(콜백 없으면 null, GATT_SUCCESS=0).
+     * - accepted=false → REJECTED, accepted=true & status 없음 → NO_CALLBACK, status=0 → ADDED, 그 외 → FAILED
+     */
+    fun classifyGapRegistration(accepted: Boolean, status: Int?): GapRegistration = when {
+        !accepted -> GapRegistration.REJECTED
+        status == null -> GapRegistration.NO_CALLBACK
+        status == 0 -> GapRegistration.ADDED
+        else -> GapRegistration.FAILED
+    }
 
     // ── 광고 패킷(31바이트) 계산 ─────────────────────────────────
 
@@ -202,6 +239,8 @@ data class BleHidUiState(
  *    Output Report(2A4D, READ_ENCRYPTED|WRITE|WRITE_NO_RESPONSE + Report Reference [1,2]).
  *  - Battery Service (0x180F): Battery Level(2A19, 100%).
  *  - Device Information Service (0x180A): PnP ID(2A50), Manufacturer Name(2A29), Model Number(2A24).
+ *  - GAP Service (0x1800, v0.3.2): Device Name(2A00, READ), Appearance(2A01, READ = [0xC1, 0x03] Keyboard).
+ *    마지막에 추가하고, Android 11 스택이 거부·무시·무응답이어도 GAP 없이 HID(0x1812) 등록·광고를 그대로 진행한다.
  *
  * HoG 규칙: Report Map 디스크립터에는 Report ID 1 (`0x85 0x01`)이 있지만,
  * Report Characteristic 값(notification)에는 Report ID 바이트를 **빼고** 8바이트만 보낸다
@@ -241,6 +280,7 @@ class BleHidKeyboardManager(
     @Volatile private var reducedAdvertiseData = false
     @Volatile private var servicesReady = false
     @Volatile private var advertisingStarted = false
+    @Volatile private var gapCallbackPending = false
 
     private val pendingServices = ConcurrentLinkedQueue<BluetoothGattService>()
 
@@ -307,6 +347,7 @@ class BleHidKeyboardManager(
         reducedAdvertiseData = false
         servicesReady = false
         advertisingStarted = false
+        gapCallbackPending = false
         protocolMode = BleHidDescriptor.PROTOCOL_MODE_REPORT.toByte()
         notificationsEnabled = false
         connectedDevice = null
@@ -343,6 +384,8 @@ class BleHidKeyboardManager(
         pendingServices.offer(buildHidService())
         pendingServices.offer(buildBatteryService())
         pendingServices.offer(buildDeviceInformationService())
+        // v0.3.2: GAP 서비스(0x1800)는 맨 마지막에 추가하며 실패·거부·무응답이어도 HID(0x1812) 등록·광고는 그대로 진행한다.
+        pendingServices.offer(buildGapService())
         addNextService()
     }
 
@@ -352,6 +395,7 @@ class BleHidKeyboardManager(
         wantRunning = false
         servicesReady = false
         advertisingStarted = false
+        gapCallbackPending = false
         handler.removeCallbacksAndMessages(null)
         unregisterBondReceiver()
         try {
@@ -551,23 +595,81 @@ class BleHidKeyboardManager(
         return service
     }
 
+    /**
+     * v0.3.2: GATT GAP Service(0x1800) — macOS Bluetooth 설정이 기기를 Keyboard 로 분류하도록 Appearance(0x2A01)를 노출한다.
+     * 페어링 전에 호스트가 읽으므로 두 characteristic 모두 비암호화 READ. Android 11 스택이 이 서비스를 거부·무시해도
+     * [addNextService] 가 GAP 없이 다음 단계(HID 0x1812 그대로)로 넘어간다.
+     */
+    private fun buildGapService(): BluetoothGattService {
+        val service = BluetoothGattService(
+            BleHidDescriptor.SERVICE_GAP_UUID,
+            BluetoothGattService.SERVICE_TYPE_PRIMARY
+        )
+        val deviceName = BluetoothGattCharacteristic(
+            BleHidDescriptor.CHAR_DEVICE_NAME_UUID,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ
+        ).apply { value = BleHidDescriptor.gapDeviceNameBytes(currentDeviceName()) }
+        val appearance = BluetoothGattCharacteristic(
+            BleHidDescriptor.CHAR_APPEARANCE_UUID,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ
+        ).apply { value = BleHidDescriptor.APPEARANCE_BYTES }
+        service.addCharacteristic(deviceName)
+        service.addCharacteristic(appearance)
+        logs.add(
+            "BLE",
+            "GAP 서비스 구성(v0.3.2): 0x1800, Device Name 0x2A00=\"${currentDeviceName()}\"(${BleHidDescriptor.gapDeviceNameBytes(currentDeviceName()).size}바이트), " +
+                "Appearance 0x2A01=[${hex(BleHidDescriptor.APPEARANCE_BYTES)}](Keyboard 0x03C1) — 등록 시도 예정"
+        )
+        return service
+    }
+
     /** GATT 서비스는 하나씩 순서대로 addService 하고 onServiceAdded 에서 다음 것을 넣는다(Android 스택에서 안정적). */
     private fun addNextService() {
         val server = gattServer ?: return
         val next = pendingServices.poll()
         if (next == null) {
             servicesReady = true
-            logs.add("BLE", "GATT 서비스 3개 등록 완료 — BLE 광고를 시작합니다")
+            logs.add("BLE", "GATT 서비스 등록 완료 — BLE 광고를 시작합니다")
             handler.post { if (wantRunning) startAdvertising() }
             return
         }
+        val uuid16 = BleHidDescriptor.shortUuid(next.uuid)
+        val isGap = uuid16 == BleHidDescriptor.SERVICE_GAP
+        var threw = false
         val accepted = try {
             server.addService(next)
         } catch (e: Exception) {
+            threw = true
             logs.add("BLE", "addService 오류: ${e.message}")
             false
         }
-        logs.add("BLE", "GATT 서비스 추가 요청: ${shortName(next.uuid)} (0x${String.format(Locale.ROOT, "%04X", BleHidDescriptor.shortUuid(next.uuid))}) → $accepted")
+        logs.add("BLE", "GATT 서비스 추가 요청: ${shortName(next.uuid)} (0x${String.format(Locale.ROOT, "%04X", uuid16)}) → $accepted")
+        if (isGap) {
+            // v0.3.2: Android 11 스택은 GAP(0x1800)을 예약·무시하거나 거부할 수 있다.
+            // 거부·오류·무응답이어도 HID(0x1812) 등록·광고는 그대로 진행한다(무응답 대비 타임아웃 워치독).
+            if (BleHidDescriptor.classifyGapRegistration(accepted, null) == BleHidDescriptor.GapRegistration.REJECTED) {
+                logs.add(
+                    "BLE",
+                    "GAP 서비스(0x1800) 추가 거부(result=$accepted${if (threw) ", 예외" else ""}) — GAP 없이 BLE HID(0x1812)만으로 계속 진행"
+                )
+                handler.post { if (wantRunning) addNextService() }
+            } else {
+                gapCallbackPending = true
+                handler.postDelayed({
+                    if (wantRunning && gapCallbackPending) {
+                        gapCallbackPending = false
+                        logs.add(
+                            "BLE",
+                            "GAP 서비스(0x1800) onServiceAdded 응답 없음(타임아웃 ${GAP_ADD_TIMEOUT_MS}ms) — GAP 없이 BLE HID(0x1812)만으로 계속 진행"
+                        )
+                        addNextService()
+                    }
+                }, GAP_ADD_TIMEOUT_MS)
+            }
+            return
+        }
         if (!accepted) {
             pendingServices.offer(next)
             handler.postDelayed({ if (wantRunning) addNextService() }, 300)
@@ -635,7 +737,7 @@ class BleHidKeyboardManager(
             "BLE",
             "광고 설정: LOW_LATENCY, connectable=true, timeout=0, txPower=HIGH, " +
                 "Appearance=0x${String.format(Locale.ROOT, "%04X", BleHidDescriptor.APPEARANCE_KEYBOARD)}(Keyboard — " +
-                "Android 공개 API 로는 광고에 넣을 수 없음)"
+                "광고 AD 로는 공개 API 에 없어 못 넣고 GATT GAP 0x1800/0x2A01 로 노출 시도, 결과는 GAP 서비스 로그 참고)"
         )
         try {
             adv.stopAdvertising(advertiseCallback)
@@ -779,7 +881,38 @@ class BleHidKeyboardManager(
 
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
             val name = shortName(service.uuid)
-            logs.add("BLE", "onServiceAdded: $name, status=$status${if (status == BluetoothGatt.GATT_SUCCESS) "" else " (실패 — 재시도)"}")
+            val isGap = BleHidDescriptor.shortUuid(service.uuid) == BleHidDescriptor.SERVICE_GAP
+            logs.add(
+                "BLE",
+                "onServiceAdded: $name, status=$status" +
+                    when {
+                        status == BluetoothGatt.GATT_SUCCESS -> ""
+                        isGap -> " (GAP 실패 — GAP 없이 계속)"
+                        else -> " (실패 — 재시도)"
+                    }
+            )
+            if (isGap) {
+                val wasPending = gapCallbackPending
+                gapCallbackPending = false
+                when (BleHidDescriptor.classifyGapRegistration(true, status)) {
+                    BleHidDescriptor.GapRegistration.ADDED -> logs.add(
+                        "BLE",
+                        "GAP 서비스(0x1800) 등록됨(status=0) — Appearance 0x2A01=[${hex(BleHidDescriptor.APPEARANCE_BYTES)}]" +
+                            "(Keyboard 0x03C1), Device Name 0x2A00=\"${currentDeviceName()}\" 노출"
+                    )
+                    else -> logs.add(
+                        "BLE",
+                        "GAP 서비스(0x1800) 등록 실패(status=$status) — GAP 없이 BLE HID(0x1812)만으로 계속 진행"
+                    )
+                }
+                if (servicesReady) {
+                    // 타임아웃으로 이미 광고를 시작한 뒤 늦게 도착한 콜백 — 추가 작업 없음.
+                    if (!wasPending) logs.add("BLE", "GAP 서비스(0x1800) 콜백이 타임아웃 뒤 도착함")
+                    return
+                }
+                if (wantRunning) addNextService()
+                return
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 pendingServices.offer(service)
                 handler.postDelayed({ if (wantRunning) addNextService() }, 300)
@@ -966,6 +1099,9 @@ class BleHidKeyboardManager(
             BleHidDescriptor.CHAR_PNP_ID -> BleHidDescriptor.PNP_ID_VALUE
             BleHidDescriptor.CHAR_MANUFACTURER_NAME -> BleHidDescriptor.MANUFACTURER_NAME.toByteArray(Charsets.UTF_8)
             BleHidDescriptor.CHAR_MODEL_NUMBER -> BleHidDescriptor.MODEL_NUMBER.toByteArray(Charsets.UTF_8)
+            // v0.3.2 GAP 서비스(0x1800): Appearance [0xC1, 0x03] · Device Name UTF-8
+            BleHidDescriptor.CHAR_APPEARANCE -> BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_APPEARANCE) ?: ByteArray(0)
+            BleHidDescriptor.CHAR_DEVICE_NAME -> BleHidDescriptor.gapCharacteristicValue(BleHidDescriptor.CHAR_DEVICE_NAME, currentDeviceName()) ?: ByteArray(0)
             else -> characteristic.value ?: ByteArray(0)
         }
     }
@@ -988,6 +1124,8 @@ class BleHidKeyboardManager(
             BleHidDescriptor.CHAR_PNP_ID -> "PnP ID"
             BleHidDescriptor.CHAR_MANUFACTURER_NAME -> "Manufacturer Name"
             BleHidDescriptor.CHAR_MODEL_NUMBER -> "Model Number"
+            BleHidDescriptor.CHAR_APPEARANCE -> "Appearance(GAP)"
+            BleHidDescriptor.CHAR_DEVICE_NAME -> "Device Name(GAP)"
             else -> "Unknown"
         }
     }
@@ -1005,6 +1143,7 @@ class BleHidKeyboardManager(
     }
 
     private fun shortName(uuid: UUID): String = when (BleHidDescriptor.shortUuid(uuid)) {
+        BleHidDescriptor.SERVICE_GAP -> "GAP Service(0x1800)"
         BleHidDescriptor.SERVICE_HID -> "HID Service(0x1812)"
         BleHidDescriptor.SERVICE_BATTERY -> "Battery Service(0x180F)"
         BleHidDescriptor.SERVICE_DEVICE_INFO -> "Device Information Service(0x180A)"
@@ -1271,5 +1410,8 @@ class BleHidKeyboardManager(
 
         /** BLE 알림 1건의 최대 크기 확인용. */
         const val INPUT_REPORT_PAYLOAD_BYTES = HidDescriptor.REPORT_SIZE
+
+        /** v0.3.2: GAP 서비스(0x1800) addService 후 onServiceAdded 를 기다리는 최대 시간. 지나면 GAP 없이 진행. */
+        const val GAP_ADD_TIMEOUT_MS = 1000L
     }
 }

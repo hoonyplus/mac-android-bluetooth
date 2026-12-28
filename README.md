@@ -1,10 +1,11 @@
-# mac-android-bluetooth (MacBLE) v0.3.1
+# mac-android-bluetooth (MacBLE) v0.3.2
 
 안드로이드 폰(Galaxy S7, LineageOS 18.1 / Android 11)을 **블루투스 HID 키보드**로 만들어
 맥북·아이폰에 키 입력을 보내고, **Slack Socket Mode**로 특정 채널의 새 메시지를 받아 자동으로 타이핑하는 앱입니다.
 
 - 💻 **맥북 쪽 단축키 스크립트** — ⌃⌥E 클로드 로그→슬랙 전송, ⌃⌥T Teams 웹훅 전송, ⌃⌥Z `claude --continue` 재개: [mac/README.md](mac/README.md)
 - **맥북에는 아무것도 설치하지 않습니다.** (v0.1.0 의 BLE GATT 서버 `mac_server.py` 는 [legacy/](legacy/README.md) 로 이동)
+- **v0.3.2 — GATT GAP 서비스(`0x1800`) + Appearance(`0x2A01` = `0x03C1` Keyboard) 노출 시도**: 맥북 Bluetooth 설정에서 S7 이 `기기 유형: 휴대전화`로 보이는 문제를 줄이기 위해, BLE GATT 서버에 표준 **GAP Service(`0x1800`)** 와 **Appearance(`0x2A01`, little-endian `C1 03` = Keyboard)**, **Device Name(`0x2A00`, `"MacBLE Keyboard"`)** 를 추가했습니다. Android 11 스택이 `0x1800` 을 거부·무시해도 **BLE HID(`0x1812`) 등록·광고·기존 동작은 그대로**이며, 앱 로그에 GAP 등록 결과가 남습니다. 키 입력 명령(`!log`·`!teams`·`!cont`·`!wake`·`!unlock`)·암호화 저장·Slack 필터는 변경 없습니다. 아래 "v0.3.2 변경 사항" 참고.
 - **v0.3.1 — `!teams`(⌃⌥T) 추가**: Slack 에서 **`!teams`**(앞뒤 공백 허용·대소문자 무시)를 보내면 **⌃⌥T (`CTRL+ALT+T`)** 단축키를 보내 맥북의 Teams 웹훅 로그 전송 스크립트(`mac/send-claude-log-teams.sh`)를 실행합니다. `!log`(⌃⌥E)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock` 은 그대로입니다. 아래 "v0.3.1 변경 사항" 참고.
 - **v0.3.0 — `!unlock`(기기 암호화 저장 맥북 잠금해제) · 앱 UI 암호 설정**: 메인 화면 **"맥북 잠금해제 암호"** 섹션에서 맥북 잠금해제 암호를 입력해 **Android Keystore(AES-256/GCM)로 기기에만 암호화 저장**하고, Slack 에서 **`!unlock`**(앞뒤 공백 허용·대소문자 무시)을 보내면 **Left Shift → 1500ms 대기 → ASCII 직접 매핑으로 암호 → Enter** 순서로 잠금을 풉니다. `!log`(⌃⌥E)·`!wake`(Left Shift 단독)는 v0.2.9 그대로입니다. 아래 "v0.3.0 변경 사항" 참고.
 - **v0.2.9 — `!wake` 추가 · `!log` 단축키 ⌃⌥E 원복**: `!wake`(앞뒤 공백 허용·대소문자 무시)를 받으면 **Left Shift 단독 1회 press→release** 만 보내 문자·Enter 입력 없이 macOS 화면 보호기 idle 타이머만 리셋합니다. v0.2.8 에서 ⌃⇧E 로 바뀌었던 `!log` 는 맥북 Shortcuts 단축어 키에 맞춰 **⌃⌥E**(Ctrl+Option+E) 로 되돌렸습니다(`!cont` → ⌃⌥Z 그대로). 아래 "v0.2.9 변경 사항" 참고.
@@ -15,6 +16,25 @@
   - `BLE HID` = **HID over GATT (HoG)** — `BluetoothGattServer`(peripheral) + `BluetoothLeAdvertiser` 로 HID Service(`0x1812`)를 광고해 Classic Bluetooth 를 완전히 우회합니다. macOS·iOS 호환을 노립니다.
   - `Classic HID` = 기존 `BluetoothHidDevice`(Classic BT) 방식.
 - Slack 수신은 앱을 켜 둔 동안(포그라운드 서비스) 화면이 꺼져도 유지됩니다.
+
+## v0.3.2 변경 사항 — GATT GAP 서비스(`0x1800`) + Appearance(`0x2A01` = `0x03C1` Keyboard)
+
+배경: 맥북 Bluetooth 설정에서 S7 이 `기기 유형: 휴대전화`로 표시됩니다. Android 공개 API `AdvertiseData.Builder` 로는 광고 패킷에 GAP Appearance 를 넣을 수 없어(v0.2.5), **GATT GAP Service(`0x1800`)** 를 직접 등록해 호스트가 Appearance(`0x2A01`, `0x03C1` = Keyboard)를 읽게 하는 시도입니다.
+
+- **`BleHidDescriptor` (`BleHidKeyboardManager.kt`)**: `SERVICE_GAP = 0x1800`, `CHAR_DEVICE_NAME = 0x2A00`, `CHAR_APPEARANCE = 0x2A01` 및 UUID 추가. 순수 함수 `gapCharacteristicValue(uuid16, deviceName)` — Appearance 요청엔 `[0xC1, 0x03]`(little-endian `0x03C1` Keyboard) 복사본, Device Name 요청엔 UTF-8 `"MacBLE Keyboard"`(15바이트) 또는 설정된 이름, 그 밖의 UUID 는 `null`. `classifyGapRegistration(accepted, status)` 로 GAP 등록 결과(ADDED / REJECTED / FAILED / NO_CALLBACK)를 분류합니다.
+- **GAP 서비스 구성 (`buildGapService`)**: `0x1800` Primary, `Device Name (0x2A00, READ)` = UTF-8 이름, `Appearance (0x2A01, READ)` = `C1 03`. 페어링 전에 호스트가 읽으므로 둘 다 비암호화 READ 입니다. 기존 HID(`0x1812`)·Battery(`0x180F`)·Device Information(`0x180A`) 서비스는 그대로이고, GAP 을 **맨 마지막(4번째)** 에 추가합니다.
+- **실패해도 HID 는 그대로 (무회귀)**: `0x1800` 은 Android 11 스택이 예약·무시하거나 거부할 수 있어 다음을 모두 처리합니다.
+  - `addService()` 반환 `false`/예외 → 재시도 없이 `GAP 서비스(0x1800) 추가 거부(result=false) — GAP 없이 BLE HID(0x1812)만으로 계속 진행` 로그 후 다음 단계.
+  - `onServiceAdded` 가 `GATT_SUCCESS(0)` 가 아니면 → 재시도 없이 `GAP 서비스(0x1800) 등록 실패(status=N) — GAP 없이 BLE HID(0x1812)만으로 계속 진행`.
+  - `addService()` 가 `true` 를 돌려줬는데 `onServiceAdded` 콜백이 오지 않으면 → 1초(`GAP_ADD_TIMEOUT_MS = 1000`) 타임아웃 워치독 뒤 `GAP 서비스(0x1800) onServiceAdded 응답 없음(타임아웃 1000ms) — GAP 없이 BLE HID(0x1812)만으로 계속 진행`.
+  - 성공하면 → `GAP 서비스(0x1800) 등록됨(status=0) — Appearance 0x2A01=[C1 03](Keyboard 0x03C1), Device Name 0x2A00="MacBLE Keyboard" 노출`.
+  - 타임아웃 뒤 늦게 콜백이 오면 추가 작업 없이 `GAP 서비스(0x1800) 콜백이 타임아웃 뒤 도착함` 만 로그합니다.
+- **GATT read 응답**: `onCharacteristicReadRequest` → `valueForCharacteristic` 이 `0x2A01` 에 `[0xC1, 0x03]`, `0x2A00` 에 UTF-8 이름을 돌려주고, 로그에 `CHAR READ 요청: Appearance(GAP) (0x2A01) … 응답 2바이트 [C1 03]` / `Device Name(GAP) (0x2A00) … 응답 15바이트 [4D 61 63 …]` 처럼 남습니다.
+- **그대로인 것**: `!log`(⌃⌥E)·`!teams`(⌃⌥T)·`!cont`(⌃⌥Z)·`!wake`(Left Shift 단독)·`!unlock`, 한/영 자동 전환, `AndroidKeyStore` 암호화 저장, `allowBackup="false"`, `SlackMessageFilter.kt`, HID Report Map·Report Reference·CCCD, 고정 서명키·고정 링크.
+- **단위 테스트**: `BleHidDescriptorTest` 에 GAP UUID(`0x1800`/`0x2A00`/`0x2A01`), Appearance read `[0xC1, 0x03]`(little-endian `0x03C1`·복사본 확인), Device Name UTF-8 `"MacBLE Keyboard"`(15바이트·사용자 지정 이름), 비-GAP UUID `null`, GAP 등록 결과 분류(ADDED/REJECTED/FAILED/NO_CALLBACK·타임아웃 1000ms) 5건 추가 — 기존 포함 **총 82건 통과**.
+- **버전**: versionName `0.3.2` / versionCode `14`, 헤더 `MacBLE v0.3.2`.
+
+**S7 설치·확인 순서 (v0.3.2)**: 기존 앱 **덮어쓰기 설치**(같은 고정 서명 — 토큰·설정 유지) → 헤더 `MacBLE v0.3.2` 확인 → `BLE HID 시작` → 앱 로그에서 `GATT 서비스 추가 요청: GAP Service(0x1800) … → true/false` 와 그다음 줄들(`GAP 서비스(0x1800) 등록됨` / `등록 실패` / `추가 거부` / `응답 없음(타임아웃)` 중 하나)을 확인합니다. 어느 쪽이든 `GATT 서비스 등록 완료 — BLE 광고를 시작합니다` 가 이어지고 HID(`0x1812`)는 이전과 같이 동작해야 합니다. 맥북 Bluetooth 설정에서 기존 `MacBLE Keyboard` 를 **잊기(삭제)하고 새로 페어링**한 뒤, `기기 유형` 이 Keyboard 로 바뀌었는지 확인합니다. Android 11 스택이 `0x1800` 을 무시하면 기기 유형은 휴대전화로 남을 수 있으며, 그 경우에도 기존 HID 동작에는 영향이 없습니다.
 
 ## v0.3.1 변경 사항 — `!teams`(⌃⌥T) 추가 · Teams 웹훅 로그 전송
 
@@ -130,7 +150,7 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
   - **BLE 광고 (`BluetoothLeAdvertiser`)**: `ADVERTISE_MODE_LOW_LATENCY`, `connectable=true`, `timeout=0`, `TX_POWER_HIGH`.
     - ADV = Flags(3B) + 16-bit UUID `0x1812`(4B) + 디바이스 이름 `MacBLE Keyboard`(15B → 17B) = **26/31바이트** (한도 이내, 로그로 계산값 출력). Scan Response = Battery Service `0x180F`.
     - 이름이 길어 31바이트를 넘으면(`DATA_TOO_LARGE` 또는 사전 계산) 디바이스 이름을 **Scan Response 로 옮겨** 자동 재시도합니다.
-    - 참고: GAP `Appearance`(Keyboard `0x03C1`)는 Android `AdvertiseData.Builder` 에 공개 메서드가 없어 광고에 넣을 수 없습니다 — 상수(`BleHidDescriptor.APPEARANCE_*`)로 두고 광고 설정 로그에 기록만 합니다.
+    - 참고: GAP `Appearance`(Keyboard `0x03C1`)는 Android `AdvertiseData.Builder` 에 공개 메서드가 없어 광고에 넣을 수 없습니다 — v0.2.5~v0.3.1 에서는 상수(`BleHidDescriptor.APPEARANCE_*`)로 두고 광고 설정 로그에 기록만 했고, **v0.3.2 부터 GATT GAP 서비스(`0x1800`)의 Appearance characteristic(`0x2A01`, `C1 03`)로 노출을 시도**합니다(위 "v0.3.2 변경 사항").
   - **페어링/연결 콜백 로그** (실기기 진단이 로그 한 장에 끝나도록):
     - `onConnectionStateChange`(연결됨/해제됨·status·bond·유지시간), `onMtuChanged`, `onServiceAdded`
     - `onCharacteristicReadRequest` / `onCharacteristicWriteRequest` (Protocol Mode·HID Control Point·Output LED)
@@ -230,10 +250,10 @@ v0.2.5 는 **BLE Peripheral 기반 HID over GATT (`BluetoothGattServer` + `Bluet
 
 - **항상 최신 빌드 (고정 파일명)**:
   <https://github.com/hoonyplus/mac-android-bluetooth/releases/latest/download/macble-debug.apk>
-- **v0.3.1 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.1/macble-debug.apk>
-  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.1/macble-v0.3.1-debug.apk>)
-  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.3.1 파일이 내려옵니다.
-  - 이전 릴리스 v0.3.0: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.3.0>
+- **v0.3.2 debug APK**: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.2/macble-debug.apk>
+  (버전 이름 자산: <https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.3.2/macble-v0.3.2-debug.apk>)
+  - 기존에 저장해 둔 v0.2.0 링크(<https://github.com/hoonyplus/mac-android-bluetooth/releases/download/v0.2.0/macble-v0.2.0-debug.apk>)로 받아도 같은 v0.3.2 파일이 내려옵니다.
+  - 이전 릴리스 v0.3.1: <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.3.1>
 - 릴리스 목록: <https://github.com/hoonyplus/mac-android-bluetooth/releases>
 - v0.1.0 (Android 8 BLE GATT 레거시): <https://github.com/hoonyplus/mac-android-bluetooth/releases/tag/v0.1.0>
 
@@ -428,8 +448,8 @@ Slack 앱 설정이 필요합니다.
   `gh release upload --clobber` 로 `macble-debug.apk`(고정 이름)과 `macble-<태그>-debug.apk` 를 덮어씁니다.
 
 ```bash
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.3.2
+git push origin v0.3.2
 ```
 
 로컬 빌드(JDK 17 + Android SDK platform 34):
@@ -442,7 +462,7 @@ git push origin v0.3.1
 
 - minSdk 28 (Android 9) / compileSdk·targetSdk 34
 - Kotlin 2.0.20, AGP 8.5.2, Gradle 8.7, Jetpack Compose, OkHttp 4.12.0
-- versionName `0.3.1` / versionCode `13`
+- versionName `0.3.2` / versionCode `14`
 
 ## 폴더 구조
 
@@ -450,7 +470,7 @@ git push origin v0.3.1
 app/src/main/java/com/hoonyplus/macble/
   MainActivity.kt          화면(Compose): HID 모드 전환(BLE/Classic), 상태, 페어링된 기기 연결/해제, 블루투스 이름, 화면 켜짐 유지, 맥북 잠금해제 암호(v0.3.0), 수동 테스트, Slack 설정, 로그
   MacBleApp.kt             Application + AppContainer (HID/BLE/Slack/설정/로그 공유, Slack 수신을 활성 모드로 라우팅)
-  BleHidKeyboardManager.kt (v0.2.5) BLE HID over GATT: GATT 서버 3개 서비스·BLE 광고·CCCD 구독·알림 전송·진단 로그·BleHidDescriptor 상수
+  BleHidKeyboardManager.kt (v0.2.5, v0.3.2) BLE HID over GATT: GATT 서버(HID 0x1812·Battery 0x180F·Device Info 0x180A + GAP 0x1800/Appearance 0x2A01/Device Name 0x2A00 시도)·BLE 광고·CCCD 구독·알림 전송·진단 로그·BleHidDescriptor 상수
   HidKeyboardManager.kt    Classic BluetoothHidDevice 등록·연결(connect/disconnect/자동 재연결)·진단 로그·블루투스 이름
   HidKeyMap.kt             US 배열·한글 두벌식 HID 키 매핑, 단축키 파서, 리포트 생성
   SlackEchoGuard.kt        (v0.2.6) 에코 방지 — 방금 입력한 글과 같은 메시지가 6초 안에 돌아오면 무시
@@ -468,7 +488,7 @@ app/src/main/java/com/hoonyplus/macble/
   CrashHandler.kt          전역 크래시 핸들러 + 크래시 파일 저장/조회/삭제 (Download/MediaStore/내부 저장소)
 app/src/test/java/com/hoonyplus/macble/HidKeyMapTest.kt  키 매핑 단위 테스트
 app/src/test/java/com/hoonyplus/macble/CrashReportTest.kt  크래시 리포트·로그 영속화 단위 테스트
-app/src/test/java/com/hoonyplus/macble/BleHidDescriptorTest.kt  (v0.2.5) HoG 상수·Report Reference·광고 패킷 크기 단위 테스트
+app/src/test/java/com/hoonyplus/macble/BleHidDescriptorTest.kt  (v0.2.5, v0.3.2) HoG 상수·Report Reference·광고 패킷 크기·GAP 0x1800/Appearance 0x2A01/Device Name 0x2A00 read 응답 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackEchoGuardTest.kt  (v0.2.6) 에코 방지(6초 창) 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackMessageFilterTest.kt  (v0.2.6) 봇 메시지 판정 단위 테스트
 app/src/test/java/com/hoonyplus/macble/SlackCommandsTest.kt  (v0.2.6, v0.2.9, v0.3.0, v0.3.1) 단축키 명령 파싱·⌃⌥E·`!teams` ⌃⌥T·`!wake` Shift 단독·`!unlock` 단위 테스트
